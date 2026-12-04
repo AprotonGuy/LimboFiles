@@ -1,0 +1,14 @@
+<Project>
+  <!--
+    The repo lives on a network share, and Windows refuses to start executables from it
+    ("Access is denied"). When the source is on a UNC path, build into a local folder instead.
+    This only moves bin/obj; the source code stays on the share.
+    The folder is in the user profile (not AppData\Local): packaged tools such as the Claude desktop app silently
+    redirect writes under AppData\Local into their own private folder, where nobody can find the builds.
+  -->
+  <PropertyGroup Condition="$(MSBuildProjectDirectory.StartsWith('\\'))">
+    <LimboLocalBuildRoot Condition="'$(LimboLocalBuildRoot)' == ''">$(USERPROFILE)\LIMBOFILES-dev-build\</LimboLocalBuildRoot>
+    <BaseIntermediateOutputPath>$(LimboLocalBuildRoot)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(LimboLocalBuildRoot)bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+</Project>

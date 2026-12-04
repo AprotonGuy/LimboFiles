@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-ysRZfogXlxawiIWfKBuUvk70uo71lbSjpW3k4AQhWl8='; worker-src blob: 'self'; connect-src https://model.limbofiles 'self' blob: data:; img-src https://model.limbofiles blob: data:; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>LIMBOFILES 3D viewer</title>
+  <link rel="stylesheet" href="viewer.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
+  <script type="module" src="viewer.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div id="stage" tabindex="-1">
+      <div id="overlay">
+        <div class="box" id="overlayBox">
+          <div class="title" id="overlayTitle">Loading model…</div>
+          <div id="overlayText"></div>
+          <div class="hint" id="loadingHint"></div>
+        </div>
+      </div>
+      <div id="keys">Left drag rotate · right drag pan · wheel zoom · R reset · F fit · W wireframe · G grid · B background · L light · I info</div>
+    </div>
+
+    <aside id="info">
+      <div class="label">MODEL</div>
+      <div id="name"></div>
+      <dl id="details"></dl>
+      <div class="note">Read-only preview. LIMBOFILES never changes the model, its materials or its textures.</div>
+    </aside>
+
+    <div id="toolbar">
+      <div class="group">
+        <button data-action="previous" title="Previous model (←)">‹</button>
+        <span id="counter"></span>
+        <button data-action="next" title="Next model (→)">›</button>
+      </div>
+      <div class="spacer"></div>
+      <div class="group">
+        <button data-action="reset" title="Reset camera (R)">Reset</button>
+        <button data-action="fit" title="Fit model to view (F)">Fit</button>
+        <button id="wireButton" data-action="wireframe" title="Solid / wireframe (W)">Wireframe</button>
+        <button id="gridButton" data-action="grid" title="Grid (G)">Grid</button>
+        <button id="bgButton" data-action="background" title="Background (B)">Background</button>
+        <button id="lightButton" data-action="light" title="Lighting preset (L)">Light</button>
+        <button data-action="info" title="Show / hide model info (I)">Info</button>
+        <button data-action="open" title="Open with the default Windows app">Open</button>
+        <button data-action="fullscreen" title="Fullscreen (F11)">Fullscreen</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

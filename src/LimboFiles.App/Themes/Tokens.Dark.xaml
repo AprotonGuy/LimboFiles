@@ -1,0 +1,40 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- DARK theme colours (the default). The light theme (Tokens.Light.xaml) defines the same keys. -->
+
+    <!-- ===== Layer 1: official brand palette ===== -->
+    <Color x:Key="Brand.Mint">#CAEBE0</Color>         <!-- highlights, important text -->
+    <Color x:Key="Brand.DustyTeal">#729AA1</Color>    <!-- secondary accents, icons -->
+    <Color x:Key="Brand.SteelBlue">#446077</Color>    <!-- primary interactive elements -->
+    <Color x:Key="Brand.Slate">#2E3850</Color>        <!-- cards, borders, panels -->
+    <Color x:Key="Brand.DeepPurple">#1E182E</Color>   <!-- main surfaces -->
+    <Color x:Key="Brand.DarkPlum">#14081A</Color>     <!-- navigation, deep surfaces -->
+    <Color x:Key="Brand.AlmostBlack">#070109</Color>  <!-- main background -->
+    <!-- Functional colour for destructive actions and errors only (not a brand accent). -->
+    <Color x:Key="Brand.Danger">#D9777E</Color>
+
+    <!-- ===== Layer 2: semantic tokens ===== -->
+    <SolidColorBrush x:Key="Limbo.Bg" Color="{StaticResource Brand.AlmostBlack}" />
+    <SolidColorBrush x:Key="Limbo.Sidebar" Color="{StaticResource Brand.DarkPlum}" />
+    <SolidColorBrush x:Key="Limbo.Card" Color="{StaticResource Brand.DeepPurple}" />
+    <SolidColorBrush x:Key="Limbo.CardHover" Color="#262039" />            <!-- Deep Purple + 15% Slate -->
+    <SolidColorBrush x:Key="Limbo.TileArt" Color="{StaticResource Brand.DarkPlum}" />
+    <SolidColorBrush x:Key="Limbo.Border" Color="{StaticResource Brand.Slate}" />
+    <SolidColorBrush x:Key="Limbo.BorderStrong" Color="#3D4C63" />         <!-- Slate + 35% Steel Blue -->
+    <SolidColorBrush x:Key="Limbo.Text" Color="#E8F5F0" />                 <!-- Mint, lightened for body text -->
+    <SolidColorBrush x:Key="Limbo.TextHighlight" Color="{StaticResource Brand.Mint}" />
+    <SolidColorBrush x:Key="Limbo.TextDim" Color="{StaticResource Brand.DustyTeal}" />
+    <SolidColorBrush x:Key="Limbo.TextFaint" Color="#5A7480" />            <!-- Dusty Teal + 35% Slate -->
+    <SolidColorBrush x:Key="Limbo.IconBrush" Color="{StaticResource Brand.DustyTeal}" />
+    <SolidColorBrush x:Key="Limbo.Accent" Color="{StaticResource Brand.Mint}" />          <!-- selection outline, highlights -->
+    <SolidColorBrush x:Key="Limbo.Primary" Color="{StaticResource Brand.SteelBlue}" />    <!-- primary buttons -->
+    <SolidColorBrush x:Key="Limbo.OnPrimary" Color="{StaticResource Brand.Mint}" />       <!-- text on primary buttons -->
+    <SolidColorBrush x:Key="Limbo.AccentSoft" Color="#2B3148" />           <!-- Deep Purple + 35% Steel Blue: selected rows -->
+    <SolidColorBrush x:Key="Limbo.Danger" Color="{StaticResource Brand.Danger}" />
+    <SolidColorBrush x:Key="Limbo.DangerSoft" Color="#2A1222" />
+    <SolidColorBrush x:Key="Limbo.DangerBorder" Color="#5A2B3A" />
+    <SolidColorBrush x:Key="Limbo.TagBg" Color="#B3070109" />            <!-- Almost Black, 70%: file-type tags on thumbnails -->
+    <SolidColorBrush x:Key="Limbo.Overlay" Color="#D9070109" />            <!-- Almost Black, 85% -->
+    <SolidColorBrush x:Key="Limbo.OverlayPanel" Color="#33446077" />       <!-- Steel Blue, 20% -->
+</ResourceDictionary>

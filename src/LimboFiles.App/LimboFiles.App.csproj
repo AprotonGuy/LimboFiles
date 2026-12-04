@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <!-- Only for the tray icon (NotifyIcon) and app icons; WinForms names are not imported globally to avoid clashes with WPF. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>LIMBOFILES</AssemblyName>
+    <RootNamespace>LimboFiles.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Placeholder brand mark (Mint "L" on Dark Plum). Replace Assets\LIMBOFILES.ico with final artwork — no code changes needed. -->
+    <ApplicationIcon>Assets\LIMBOFILES.ico</ApplicationIcon>
+    <Version>0.1.3</Version>
+    <!-- English UI only: skip the translated framework resource folders (cs, de, …) in the output. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- WPF0001: Fluent ThemeMode is marked experimental. MVVMTK0045: field-based [ObservableProperty] is fine here (no AOT). -->
+    <NoWarn>$(NoWarn);WPF0001;MVVMTK0045</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LimboFiles.Core\LimboFiles.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4078.44" />
+    <PackageReference Include="SharpVectors.Wpf" Version="1.8.6" />
+    <PackageReference Include="VirtualizingWrapPanel" Version="2.5.4" />
+    <PackageReference Include="WpfAnimatedGif" Version="2.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Local three.js viewer (no internet needed): copied next to LIMBOFILES.exe -->
+    <Content Include="Viewer3D\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <Resource Include="Assets\LIMBOFILES.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+</Project>

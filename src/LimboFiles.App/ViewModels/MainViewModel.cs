@@ -1,0 +1,2046 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Windows.Data;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LimboFiles.App.Services;
+using LimboFiles.Core;
+using LimboFiles.Core.Archives;
+using LimboFiles.Core.Logging;
+using LimboFiles.Core.Model;
+using LimboFiles.Core.Services;
+using LimboFiles.Core.Settings;
+using LimboFiles.Core.Workspace;
+using LimboFiles.Core.Util;
+
+namespace LimboFiles.App.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject
+{
+    private readonly LimboVault _vault;
+    private readonly IDialogs _dialogs;
+    private readonly ILimboLog _log;
+    private readonly ThumbnailCache _thumbnails;
+    private CancellationTokenSource? _importCts;
+    private int _detailsVersion;
+
+    public MainViewModel(LimboVault vault, IDialogs dialogs, ILimboLog log)
+    {
+        _vault = vault;
+        _dialogs = dialogs;
+        _log = log;
+        _thumbnails = new ThumbnailCache(vault, log);
+        Settings = vault.Settings.Load();
+        _isListView = Settings.IsListView;
+
+        Categories =
+        [
+            new CategoryViewModel(null, "All Items", Glyphs.All),
+            new CategoryViewModel(FileCategory.Image, "Images", Glyphs.Image),
+            new CategoryViewModel(FileCategory.Archive, "Archives", Glyphs.Archive),
+            new CategoryViewModel(FileCategory.Document, "Documents", Glyphs.Document),
+            new CategoryViewModel(FileCategory.Video, "Videos", Glyphs.Video),
+            new CategoryViewModel(FileCategory.Model3D, "3D Models", Glyphs.Model3D),
+            new CategoryViewModel(FileCategory.Vector, "Vectors", Glyphs.Vector),
+            new CategoryViewModel(FileCategory.Other, "Other Files", Glyphs.Other),
+        ];
+        _selectedCategory = Categories[0];
+
+        SortOptions =
+        [
+            new SortOption(ItemSort.NewestFirst, "Newest first"),
+            new SortOption(ItemSort.OldestFirst, "Oldest first"),
+            new SortOption(ItemSort.NameAscending, "Name A–Z"),
+            new SortOption(ItemSort.NameDescending, "Name Z–A"),
+            new SortOption(ItemSort.LargestFirst, "Largest first"),
+            new SortOption(ItemSort.SmallestFirst, "Smallest first"),
+        ];
+        _selectedSort = SortOptions.FirstOrDefault(o => o.Sort == Settings.Sort) ?? SortOptions[0];
+
+        _view = new ListCollectionView(Items)
+        {
+            Filter = o => o is ItemViewModel item
+                          && SelectedCategory.Matches(item)
+                          && (ItemQuery.MatchesSearch(item.Item, SearchText) || _searchEntryMatches.Contains(item.Id)),
+            CustomSort = new ItemComparer(ItemQuery.Comparer(_selectedSort.Sort)),
+        };
+    }
+
+    private readonly ListCollectionView _view;
+
+    /// <summary>Items whose contents (files inside a folder/archive) match the current search.</summary>
+    private IReadOnlySet<string> _searchEntryMatches = new HashSet<string>();
+
+    public ObservableCollection<ItemViewModel> Items { get; } = [];
+    public ICollectionView ItemsView => _view;
+    public IReadOnlyList<CategoryViewModel> Categories { get; }
+    public IReadOnlyList<SortOption> SortOptions { get; }
+
+    [ObservableProperty]
+    private CategoryViewModel _selectedCategory;
+
+    [ObservableProperty]
+    private SortOption _selectedSort;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSearching))]
+    private string _searchText = "";
+
+    [ObservableProperty]
+    private bool _isListView;
+
+    /// <summary>Large preview of the selected image (or its thumbnail while that loads).</summary>
+    [ObservableProperty]
+    private System.Windows.Media.ImageSource? _detailImage;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedCommand), nameof(PreviewSelectedCommand), nameof(OpenSelectedCommand), nameof(OpenWithSelectedCommand), nameof(TogglePinSelectedCommand), nameof(BrowseSelectedCommand), nameof(SaveSelectedCommand))]
+    [NotifyPropertyChangedFor(nameof(SelectedPinLabel))]
+    private ItemViewModel? _selectedItem;
+
+    public bool IsSearching => !string.IsNullOrWhiteSpace(SearchText);
+
+    /// <summary>The archive/folder whose contents are being browsed (null = normal item view).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBrowsing))]
+    private ContentsViewModel? _contents;
+
+    public bool IsBrowsing => Contents is not null;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ImportFilesCommand), nameof(MoveFilesCommand), nameof(ImportFoldersCommand), nameof(DeleteSelectedCommand), nameof(SaveSelectedCommand), nameof(EmptyLimboFilesCommand))]
+    private bool _isBusy;
+
+    [ObservableProperty] private bool _canCancel;
+    [ObservableProperty] private int _progressValue;
+    [ObservableProperty] private int _progressMax = 1;
+    [ObservableProperty] private string _progressText = "";
+    [ObservableProperty] private string _statusMessage = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DragTitle), nameof(DragSubtitle))]
+    private bool _dragIsMove;
+
+    [ObservableProperty] private bool _isDragOver;
+
+    public string DragTitle => DragIsMove ? "Drop to move into LIMBOFILES" : "Drop to copy into LIMBOFILES";
+
+    public string DragSubtitle => DragIsMove
+        ? $"Originals go to the Recycle Bin after LIMBOFILES verifies its copy{(Settings.DefaultDropMode == ImportMode.Move ? " · hold Shift to copy instead" : "")}"
+        : $"Originals stay where they are{(Settings.DefaultDropMode == ImportMode.Copy ? " · hold Shift to move instead" : "")}";
+
+    public bool IsEmpty => !ItemsView.Cast<object>().Any();
+
+    public string EmptyTitle =>
+        Items.Count == 0 ? "LIMBOFILES is empty"
+        : IsSearching ? $"No matches for “{SearchText.Trim()}”"
+        : $"No {SelectedCategory.Name.ToLowerInvariant()} in LIMBOFILES";
+
+    public string EmptySubtitle => IsSearching && Items.Count > 0
+        ? "Search looks at item names and at files inside folders and archives. Start a word with a dot to match a type, e.g. .png"
+        : $"Drop files or folders anywhere in this window, or import them. Hold Shift while dropping to {(Settings.DefaultDropMode == ImportMode.Move ? "copy" : "move")} them in. Press {QuickMenuKeyLabel} for the quick menu.";
+
+    public bool ShowEmptyImport => !(IsSearching && Items.Count > 0);
+
+    public string CategorySummary
+    {
+        get
+        {
+            var visible = ItemsView.Cast<ItemViewModel>().ToList();
+            return visible.Count == 0
+                ? "Nothing here yet"
+                : $"{visible.Count} item{(visible.Count == 1 ? "" : "s")} · {SizeFormatter.Format(visible.Sum(i => i.SizeBytes))}";
+        }
+    }
+
+    public string ItemCountText => $"{Items.Count} item{(Items.Count == 1 ? "" : "s")}";
+
+    public string UsedText => $"{SizeFormatter.Format(Items.Sum(i => i.Item.TotalStoredBytes))} used";
+
+    public string FreeText
+    {
+        get
+        {
+            var free = _vault.GetFreeSpace();
+            var drive = Path.GetPathRoot(_vault.Paths.Root)?.TrimEnd('\\') ?? "";
+            return free is null ? "" : $"{SizeFormatter.Format(free.Value)} free on {drive}";
+        }
+    }
+
+    public string VaultLocation => _vault.Paths.Root;
+
+    partial void OnSelectedCategoryChanged(CategoryViewModel value) => RefreshView();
+
+    partial void OnSearchTextChanged(string value)
+    {
+        _searchEntryMatches = FindEntryMatches(value);
+        RefreshView();
+    }
+
+    private IReadOnlySet<string> FindEntryMatches(string? search)
+    {
+        try
+        {
+            return _vault.Items.FindItemIdsByEntry(search);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Content search failed: {ex.Message}");
+            return new HashSet<string>();
+        }
+    }
+
+    partial void OnSelectedSortChanged(SortOption value)
+    {
+        _view.CustomSort = new ItemComparer(ItemQuery.Comparer(value.Sort));
+        UpdateSettings(s => s with { Sort = value.Sort });
+    }
+
+    partial void OnIsListViewChanged(bool value) => UpdateSettings(s => s with { IsListView = value });
+
+    // ===================== Settings page, shortcuts & cleanup =====================
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingsOpen))]
+    private SettingsViewModel? _settingsPage;
+
+    public bool IsSettingsOpen => SettingsPage is not null;
+
+    /// <summary>Status of the system-wide shortcut, shown on the Settings page (set by the window).</summary>
+    [ObservableProperty] private string? _globalHotkeyMessage;
+
+    [ObservableProperty] private bool _globalHotkeyFailed;
+
+    /// <summary>The key that opens the quick menu inside LIMBOFILES (Q unless changed in Settings).</summary>
+    public HotkeySpec QuickMenuGesture => HotkeySpec.Parse(Settings.QuickMenuKey) is { } spec && spec.InAppProblem() is null
+        ? spec
+        : new HotkeySpec(System.Windows.Input.ModifierKeys.None, System.Windows.Input.Key.Q);
+
+    public string QuickMenuKeyLabel => QuickMenuGesture.ToString();
+
+    [RelayCommand]
+    private void OpenSettings()
+    {
+        IsQuickMenuOpen = false;
+        IsSessionsOpen = false;
+        SettingsPage = new SettingsViewModel(this, _vault);
+    }
+
+    internal void CloseSettings() => SettingsPage = null;
+
+    private bool _cleanupDeclinedThisSession;
+    private System.Windows.Threading.DispatcherTimer? _cleanupTimer;
+
+    /// <summary>Checks once an hour while LIMBOFILES runs (and at startup). Does nothing unless enabled in Settings.</summary>
+    private void StartCleanupSchedule()
+    {
+        _cleanupTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+        _cleanupTimer.Tick += async (_, _) => await RunCleanupAsync(manual: false);
+        _cleanupTimer.Start();
+    }
+
+    /// <summary>
+    /// Removes items older than the configured number of days (never pinned ones). Asks first unless the
+    /// user turned that off; a "No" to an automatic run isn't repeated until LIMBOFILES restarts.
+    /// </summary>
+    internal async Task RunCleanupAsync(bool manual)
+    {
+        if (IsBusy) return;
+        if (!manual && (!Settings.AutoCleanupEnabled || _cleanupDeclinedThisSession)) return;
+
+        var days = Settings.AutoCleanupDays;
+        var expired = _vault.Cleanup.FindExpired(Settings with { AutoCleanupEnabled = true }, DateTime.UtcNow);
+        if (expired.Count == 0)
+        {
+            if (manual) StatusMessage = $"Nothing is older than {days} days";
+            return;
+        }
+
+        var size = SizeFormatter.Format(expired.Sum(i => i.TotalStoredBytes));
+        if (manual || Settings.AutoCleanupAsk)
+        {
+            var list = string.Join("\n", expired.Take(10).Select(i =>
+                $"• {i.OriginalName} ({SizeFormatter.Format(i.TotalStoredBytes)}, imported {i.ImportedAtUtc.ToLocalTime():d MMM yyyy})"));
+            if (expired.Count > 10) list += $"\n…and {expired.Count - 10} more";
+            if (!_dialogs.Confirm("Clean up LIMBOFILES?",
+                    $"{expired.Count} item{(expired.Count == 1 ? " is" : "s are")} older than {days} days and not pinned ({size}):\n\n{list}\n\n" +
+                    "Delete them permanently from LIMBOFILES? Files outside LIMBOFILES are not affected. Pinned items are always kept.",
+                    destructive: true))
+            {
+                if (!manual) _cleanupDeclinedThisSession = true;
+                return;
+            }
+        }
+
+        IsBusy = true;
+        ProgressText = "Cleaning up…";
+        CleanupResult result;
+        try
+        {
+            result = await _vault.Cleanup.DeleteAsync(expired);
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+        }
+
+        foreach (var vm in Items.Where(vm => expired.Any(e => e.Id == vm.Id) && _vault.Items.Get(vm.Id) is null).ToList())
+        {
+            Items.Remove(vm);
+            QuickResults.Remove(vm);
+            if (SelectedItem == vm) SelectedItem = null;
+        }
+        RefreshDerived();
+        StatusMessage = $"Cleanup removed {result.Deleted} item{(result.Deleted == 1 ? "" : "s")} ({SizeFormatter.Format(result.BytesFreed)})";
+        if (result.Failed.Count > 0)
+            _dialogs.ShowWarning("Some items couldn't be removed", string.Join("\n", result.Failed.Take(10).Select(f => "• " + f)));
+    }
+
+    // ===================== Settings =====================
+
+    /// <summary>Current preferences (persisted in LIMBOFILES\Settings\settings.json).</summary>
+    public LimboSettings Settings { get; private set; }
+
+    /// <summary>Raised after settings changed, e.g. so the window can re-register the global shortcut.</summary>
+    public event EventHandler<LimboSettings>? SettingsChanged;
+
+    internal void UpdateSettings(Func<LimboSettings, LimboSettings> change)
+    {
+        var updated = change(Settings);
+        if (updated == Settings) return;
+        Settings = updated;
+        try
+        {
+            _vault.Settings.Save(updated);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Could not save settings", ex);
+            StatusMessage = "Settings couldn't be saved (see the log).";
+        }
+        OnPropertyChanged(nameof(QuickMenuGesture));
+        OnPropertyChanged(nameof(QuickMenuKeyLabel));
+        SettingsChanged?.Invoke(this, updated);
+    }
+
+    partial void OnSelectedItemChanged(ItemViewModel? value)
+    {
+        _ = LoadDetailsAsync(value);
+        RefreshOpenTarget();
+    }
+
+    partial void OnContentsChanged(ContentsViewModel? value) => RefreshOpenTarget();
+
+    private void RefreshView()
+    {
+        _view.Refresh();
+        if (SelectedItem is not null && !_view.Contains(SelectedItem)) SelectedItem = null;
+        RefreshDerived();
+    }
+
+    [RelayCommand]
+    private void ClearSearch() => SearchText = "";
+
+    [RelayCommand]
+    private void ShowGrid() => IsListView = false;
+
+    [RelayCommand]
+    private void ShowList() => IsListView = true;
+
+    /// <summary>Loads a sharper preview and the pixel dimensions of the selected image, off the UI thread.</summary>
+    private async Task LoadDetailsAsync(ItemViewModel? item)
+    {
+        var version = ++_detailsVersion;
+        DetailImage = item?.Thumbnail;
+        if (item is not null && (item.IsFolder || item.Item is { IsArchive: true, IndexState: IndexState.Indexed }))
+        {
+            var stats = await Task.Run(() => _vault.Items.GetEntryStats(item.Id));
+            if (version != _detailsVersion) return;
+            item.ContentsSummary = $"{stats.Files:N0} file{(stats.Files == 1 ? "" : "s")}" +
+                                   (stats.Folders > 0 ? $" in {stats.Folders:N0} folder{(stats.Folders == 1 ? "" : "s")}" : "");
+            return;
+        }
+        if (item is null || !item.CanPreview) return;
+
+        string path;
+        try
+        {
+            path = _vault.Paths.OriginalFile(item.Id, item.Name);
+        }
+        catch
+        {
+            return;
+        }
+
+        var extension = item.Item.Extension;
+        var image = await Task.Run(() => PreviewRenderer.Render(extension, path, null, 720));
+        var description = await PreviewRenderer.DescribeAsync(extension, path);
+        if (version != _detailsVersion) return; // selection changed meanwhile
+
+        if (description is not null) item.Dimensions = description;
+        if (image is not null) DetailImage = image;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanPreviewSelected))]
+    private void PreviewSelected()
+    {
+        if (SelectedItem is not { CanPreview: true } selected) return;
+        var isModel = LimboFiles.Core.Models3D.ModelFormats.IsModel(selected.Item.Extension);
+        // Previous/next walk through the previewable items of the same kind (2D or 3D) in view order.
+        var visible = ItemsView.Cast<ItemViewModel>()
+            .Where(i => i.CanPreview && LimboFiles.Core.Models3D.ModelFormats.IsModel(i.Item.Extension) == isModel).ToList();
+        if (isModel)
+        {
+            if (!visible.Contains(selected)) visible.Insert(0, selected);
+            var models = visible.Select(i => new ModelItem(i.Name, i.Item.Extension, i.SizeBytes,
+                () => new LimboFiles.Core.Models3D.SingleFileModelSource(_vault.Paths.OriginalFile(i.Id, i.Name)),
+                () => _ = OpenWithAsync(i.Item, null, useDefault: true))).ToList();
+            ShowModelViewer(models, visible.IndexOf(selected));
+            return;
+        }
+        if (!visible.Contains(selected)) visible.Insert(0, selected);
+        var sources = visible.Select(i => new ViewerSource(i.Name, $"{i.TypeLabel} · {i.SizeText}", i.Item.Extension,
+            () => _vault.Paths.OriginalFile(i.Id, i.Name), () => null)).ToList();
+        ShowViewer(sources, visible.IndexOf(selected));
+    }
+
+    /// <summary>Opens the 3D viewer with the remembered look; WebView2 keeps its cache inside LIMBOFILES' own folder.</summary>
+    internal void ShowModelViewer(IReadOnlyList<ModelItem> models, int index) =>
+        _dialogs.ShowModelViewer(models, index, new ModelViewerOptions(
+            Settings.ModelBackground,
+            Settings.ModelLight,
+            (background, light) => UpdateSettings(s => s with
+            {
+                ModelBackground = background ?? s.ModelBackground,
+                ModelLight = light ?? s.ModelLight,
+            }),
+            OpenFileExternally,
+            Path.Combine(_vault.Paths.Root, "Cache", "WebView2"),
+            _log));
+
+    /// <summary>Opens the built-in viewer with the remembered background and Open-with-default-app support.</summary>
+    internal void ShowViewer(IReadOnlyList<ViewerSource> sources, int index) =>
+        _dialogs.ShowViewer(sources, index, new ViewerOptions(
+            Settings.ViewerBackground,
+            background => UpdateSettings(s => s with { ViewerBackground = background }),
+            OpenFileExternally));
+
+    private bool CanPreviewSelected() => SelectedItem is { CanPreview: true };
+
+    [RelayCommand(CanExecute = nameof(CanOpenSelected))]
+    private async Task OpenSelected()
+    {
+        if (SelectedItem is not { CanOpen: true } item) return;
+        await OpenWithAsync(item.Item, null, useDefault: true);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanOpenSelected))]
+    private async Task OpenWithSelected()
+    {
+        if (SelectedItem is not { CanOpen: true } item) return;
+        await OpenWithAsync(item.Item, null, useDefault: false);
+    }
+
+    /// <summary>
+    /// Called by the viewers with a path inside the vault (an original, a file in a folder item or an extracted
+    /// file): works out which item it belongs to and opens a working copy of it.
+    /// </summary>
+    internal void OpenFileExternally(string name, string path)
+    {
+        if (ResolveVaultPath(path) is not { } target)
+        {
+            _dialogs.ShowError("Can't open", $"\"{name}\" isn't a file LIMBOFILES knows.");
+            return;
+        }
+        _ = OpenWithAsync(target.Item, target.EntryPath, useDefault: true);
+    }
+
+    private (VaultItem Item, string? EntryPath)? ResolveVaultPath(string path)
+    {
+        try
+        {
+            var parts = Path.GetRelativePath(_vault.Paths.VaultDir, Path.GetFullPath(path)).Split(Path.DirectorySeparatorChar);
+            if (parts.Length < 3 || _vault.Items.Get(parts[0]) is not { } item) return null;
+            return parts[1] switch
+            {
+                "original" when item.Kind == ItemKind.Folder && parts.Length > 3 => (item, string.Join('/', parts[3..])),
+                "original" => (item, null),
+                "extracted" => (item, string.Join('/', parts[2..])),
+                _ => null,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private bool CanOpenSelected() => SelectedItem is { CanOpen: true };
+
+    // ===================== Workspace: Open / Open With / sessions =====================
+
+    /// <summary>Working copies currently in the workspace (opened in apps or dragged out).</summary>
+    public ObservableCollection<SessionViewModel> Sessions { get; } = [];
+
+    [ObservableProperty] private bool _isSessionsOpen;
+
+    [ObservableProperty] private string? _workspaceText;
+
+    public string SessionsLabel => Sessions.Count == 0 ? "Sessions" : $"Sessions ({Sessions.Count})";
+
+    private SessionWatcher? _sessionWatcher;
+    private System.Windows.Threading.DispatcherTimer? _processTimer;
+
+    [RelayCommand]
+    private void OpenSessions()
+    {
+        IsQuickMenuOpen = false;
+        SettingsPage = null;
+        IsSessionsOpen = true;
+        _ = RescanAllSessionsAsync();
+    }
+
+    [RelayCommand]
+    private void CloseSessions() => IsSessionsOpen = false;
+
+    private async Task LoadSessionsAsync()
+    {
+        foreach (var message in _vault.Workspace.Reconcile()) _log.Warn(message);
+        _sessionWatcher = new SessionWatcher(System.Windows.Threading.Dispatcher.CurrentDispatcher, ScanSessionAsync);
+        foreach (var session in _vault.Sessions.GetAll()) AddSessionViewModel(session);
+        await RescanAllSessionsAsync();
+
+        _processTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _processTimer.Tick += (_, _) => UpdateRunningStates();
+        _processTimer.Start();
+    }
+
+    private SessionViewModel AddSessionViewModel(WorkspaceSession session)
+    {
+        var itemName = Items.FirstOrDefault(i => i.Id == session.ItemId)?.Name ?? _vault.Items.Get(session.ItemId)?.OriginalName ?? "(deleted item)";
+        var vm = new SessionViewModel(session, itemName);
+        Sessions.Insert(0, vm);
+        _sessionWatcher?.Watch(session.Id, _vault.Workspace.SessionPath(session));
+        UpdateRunningStates();
+        RefreshWorkspaceInfo();
+        return vm;
+    }
+
+    private async Task RescanAllSessionsAsync()
+    {
+        foreach (var vm in Sessions.ToList()) await ScanSessionAsync(vm.Id);
+        RefreshWorkspaceInfo();
+    }
+
+    private async Task ScanSessionAsync(string sessionId)
+    {
+        if (Sessions.FirstOrDefault(s => s.Id == sessionId) is not { } vm) return;
+        try
+        {
+            var scan = await _vault.Workspace.ScanAsync(sessionId);
+            vm.Update(scan, _vault.Sessions.GetFiles(sessionId));
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Checking session {sessionId} failed: {ex.Message}");
+        }
+    }
+
+    private void UpdateRunningStates()
+    {
+        foreach (var vm in Sessions)
+            vm.IsRunning = vm.Session.ProcessId is { } pid && AppAssociations.IsRunning(pid, vm.Session.StartedUtc);
+    }
+
+    private void RefreshWorkspaceInfo()
+    {
+        OnPropertyChanged(nameof(SessionsLabel));
+        foreach (var item in Items) item.SessionCount = Sessions.Count(s => s.ItemId == item.Id);
+        _ = Task.Run(() => _vault.Workspace.WorkspaceBytes()).ContinueWith(t =>
+                WorkspaceText = Sessions.Count == 0 ? null : $"{Sessions.Count} session{(Sessions.Count == 1 ? "" : "s")} · {SizeFormatter.Format(t.Result)} workspace",
+            TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    /// <summary>
+    /// Opens a working copy of an item (or of one file inside a folder/archive) in another app.
+    /// With <paramref name="useDefault"/> the remembered app — or Windows' default — is used without asking.
+    /// </summary>
+    internal async Task OpenWithAsync(VaultItem item, string? entryPath, bool useDefault, InstalledApp? forcedApp = null)
+    {
+        var fileName = entryPath is null ? item.OriginalName : entryPath[(entryPath.LastIndexOf('/') + 1)..];
+        var extension = item.Kind == ItemKind.Folder && entryPath is null ? "" : FileCategorizer.NormalizeExtension(fileName);
+        var defaultScope = WorkspaceService.DefaultScope(item, entryPath);
+        var preference = extension.Length > 0 ? _vault.Sessions.GetPreference(extension) : null;
+        if (preference is not null && !File.Exists(preference.AppPath)) preference = null;
+
+        if (FileSafety.IsRiskyToOpen(extension) && !_dialogs.Confirm("Open a program file?",
+                $"\"{fileName}\" is a program, script or shortcut. Opening it lets it run on your PC with your permissions.\n\n" +
+                "Only continue if you trust where it came from.", destructive: true))
+            return;
+
+        OpenWithChoice choice;
+        if (forcedApp is not null)
+        {
+            choice = new OpenWithChoice(forcedApp, false, defaultScope, false); // a favourite "Open in" button
+        }
+        else if (useDefault || extension.Length == 0)
+        {
+            choice = new OpenWithChoice(preference is null ? null : new InstalledApp(preference.AppName, preference.AppPath, false, true),
+                false, defaultScope, false);
+        }
+        else
+        {
+            var picked = _dialogs.ShowOpenWith(new OpenWithRequest(fileName, extension,
+                entryPath is null ? null : item.OriginalName, defaultScope, preference?.AppPath));
+            if (picked is null) return;
+            choice = picked;
+            if (choice.App is { } app && choice.Remember) _vault.Sessions.SetPreference(extension, app.ExePath, app.Name);
+            else if (!choice.Remember && preference is not null && choice.App?.ExePath == preference.AppPath) _vault.Sessions.SetPreference(extension, null, null);
+            if (choice.App is { } favourite && choice.AddToFavourites) _vault.Sessions.AddFavourite(favourite.ExePath, favourite.Name);
+            if (choice.Remember || choice.AddToFavourites) LoadFavourites();
+        }
+
+        var session = await CreateSessionAsync(item, entryPath, choice.Scope, SessionKind.OpenWith);
+        if (session is null) return;
+        var main = _vault.Workspace.MainFilePath(session);
+        var target = Directory.Exists(main) ? main : main; // folders open in Explorer
+
+        string? appName;
+        try
+        {
+            if (choice.UseWindowsDialog)
+            {
+                if (!AppAssociations.ShowWindowsOpenWith(target, System.Windows.Application.Current?.MainWindow))
+                {
+                    await DiscardSessionQuietlyAsync(session.Id);
+                    StatusMessage = "Cancelled";
+                    return;
+                }
+                appName = "an app chosen in Windows";
+                _vault.Workspace.RecordLaunch(session.Id, null, appName, null);
+            }
+            else if (choice.App is { } app)
+            {
+                var pid = AppAssociations.Launch(app.ExePath, target);
+                appName = app.Name;
+                _vault.Workspace.RecordLaunch(session.Id, app.ExePath, app.Name, pid);
+            }
+            else
+            {
+                if (ShellLauncher.Open(target) is { } error)
+                {
+                    _dialogs.ShowError("Can't open", error + "\n\nUse Open with… to pick an app.");
+                    await DiscardSessionQuietlyAsync(session.Id);
+                    return;
+                }
+                var (exe, name) = AppAssociations.DefaultApp(extension);
+                appName = item.Kind == ItemKind.Folder && entryPath is null ? "File Explorer" : name ?? "the default app";
+                _vault.Workspace.RecordLaunch(session.Id, exe, appName, null);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Launching an app for session {session.Id} failed", ex);
+            _dialogs.ShowError("Can't open", ex.Message);
+            return;
+        }
+
+        if (Sessions.FirstOrDefault(s => s.Id == session.Id) is { } vm && _vault.Sessions.Get(session.Id) is { } fresh) vm.Session = fresh;
+        UpdateRunningStates();
+        _log.Info($"Opened working copy {session.Id} of '{fileName}' with {appName}.");
+        StatusMessage = $"Opened a working copy in {appName} — changes appear under Sessions";
+    }
+
+    // ===================== Favourite apps & "Open in" =====================
+
+    /// <summary>The user's favourite apps, in their order (one-click "Open in" buttons, Ctrl+1…9).</summary>
+    public ObservableCollection<FavouriteAppViewModel> FavouriteApps { get; } = [];
+
+    public bool HasFavourites => FavouriteApps.Count > 0;
+
+    /// <summary>The file an "Open" action applies to right now: the selected file inside a folder/archive, or the selected item.</summary>
+    internal sealed record OpenTarget(VaultItem Item, string? EntryPath, string FileName, string Extension);
+
+    internal OpenTarget? CurrentOpenTarget()
+    {
+        if (Contents is { } contents)
+            return contents.SelectedEntry is { IsDirectory: false, IsBlocked: false } entry
+                ? new OpenTarget(contents.Owner.Item, entry.Path, entry.Name, FileCategorizer.NormalizeExtension(entry.Name))
+                : null;
+        if (SelectedItems.Count > 1 || SelectedItem is not { IsAvailable: true } item) return null;
+        return new OpenTarget(item.Item, null, item.Name, item.IsFolder ? "" : FileCategorizer.NormalizeExtension(item.Name));
+    }
+
+    /// <summary>Extension of the current file (without dot), or null when nothing openable is selected.</summary>
+    public string? CurrentOpenExtension => CurrentOpenTarget() is { Extension.Length: > 0 } t ? t.Extension : null;
+
+    /// <summary>LIMBOFILES' own default app for the current file type (null = Windows decides).</summary>
+    public string? CurrentDefaultAppPath => CurrentOpenExtension is { } ext && _vault.Sessions.GetPreference(ext) is { } p && File.Exists(p.AppPath) ? p.AppPath : null;
+
+    /// <summary>Name of the app Windows would use for the current file type.</summary>
+    public string? WindowsDefaultAppName => CurrentOpenExtension is { } ext ? AppAssociations.DefaultApp(ext).Name : null;
+
+    /// <summary>"Open in Illustrator" — the app the main Open button will use.</summary>
+    [ObservableProperty] private string _openButtonText = "Open";
+
+    /// <summary>Small line under the Open button: whose default it is.</summary>
+    [ObservableProperty] private string _openButtonHint = "";
+
+    internal void RefreshOpenTarget()
+    {
+        var target = CurrentOpenTarget();
+        string text, hint;
+        if (target is null)
+        {
+            text = "Open";
+            hint = "";
+        }
+        else if (target.Extension.Length == 0)
+        {
+            text = target.EntryPath is null && target.Item.Kind == ItemKind.Folder ? "Open in File Explorer" : "Open";
+            hint = "";
+        }
+        else if (_vault.Sessions.GetPreference(target.Extension) is { } preference && File.Exists(preference.AppPath))
+        {
+            text = $"Open in {preference.AppName}";
+            hint = $"Your default for .{target.Extension} in LIMBOFILES";
+        }
+        else
+        {
+            var windows = AppAssociations.DefaultApp(target.Extension).Name;
+            text = windows is null ? "Open" : $"Open in {windows}";
+            // No name: Windows' default is a Microsoft Store app (e.g. Photos) or nothing is set — Open still asks Windows.
+            hint = windows is null
+                ? $"Windows decides the app for .{target.Extension} — use a suggestion or the arrow button to choose"
+                : $"Windows' default for .{target.Extension} — the arrow button picks another";
+        }
+        OpenButtonText = text;
+        OpenButtonHint = hint;
+        _ = LoadSuggestionsAsync(target?.Extension);
+        var ext = target?.Extension;
+        foreach (var app in FavouriteApps)
+            app.IsDefaultForCurrent = ext is { Length: > 0 } && app.DefaultExtensions.Contains(ext);
+        OpenInFavouriteCommand.NotifyCanExecuteChanged();
+        OpenCurrentCommand.NotifyCanExecuteChanged();
+        OpenCurrentWithCommand.NotifyCanExecuteChanged();
+    }
+
+    internal void LoadFavourites()
+    {
+        FavouriteApps.Clear();
+        var position = 1;
+        foreach (var favourite in _vault.Sessions.GetFavourites())
+        {
+            System.Windows.Media.ImageSource? icon = null;
+            try
+            {
+                if (File.Exists(favourite.AppPath)) icon = AppAssociations.FromExe(favourite.AppPath).Icon;
+            }
+            catch
+            {
+                // Missing icon: the button shows the app's initials.
+            }
+            FavouriteApps.Add(new FavouriteAppViewModel(favourite.AppPath, favourite.AppName, icon, position++,
+                _vault.Sessions.GetDefaultExtensions(favourite.AppPath), SaveFavouriteExtensions));
+        }
+        OnPropertyChanged(nameof(HasFavourites));
+        RefreshOpenTarget();
+    }
+
+    /// <summary>The big Open button: the current file in LIMBOFILES' default app (or Windows' default).</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenCurrent))]
+    private Task OpenCurrent() =>
+        CurrentOpenTarget() is { } t ? OpenWithAsync(t.Item, t.EntryPath, useDefault: true) : Task.CompletedTask;
+
+    /// <summary>"Other app…": the full Open with dialog for the current file.</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenCurrent))]
+    private Task OpenCurrentWith() =>
+        CurrentOpenTarget() is { } t ? OpenWithAsync(t.Item, t.EntryPath, useDefault: false) : Task.CompletedTask;
+
+    private bool CanOpenCurrent() => CurrentOpenTarget() is not null;
+
+    /// <summary>One-click "Open in" a favourite app (also Ctrl+1…9). Like every Open, the app gets a working copy.</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenInFavourite))]
+    private async Task OpenInFavourite(FavouriteAppViewModel? app)
+    {
+        if (app is null || CurrentOpenTarget() is not { } target) return;
+        if (!app.Exists)
+        {
+            _dialogs.ShowWarning("Program not found",
+                $"{app.Name} can't be found any more:\n{app.AppPath}\n\nRemove it from your favourite apps in Settings, then add it again from its new place.");
+            return;
+        }
+        await OpenWithAsync(target.Item, target.EntryPath, useDefault: false, new InstalledApp(app.Name, app.AppPath, false, false));
+    }
+
+    private bool CanOpenInFavourite(FavouriteAppViewModel? app) => app is not null && CurrentOpenTarget() is { Extension.Length: > 0 };
+
+    /// <summary>Ctrl+1…9.</summary>
+    internal void OpenInFavouriteNumber(int number)
+    {
+        if (number < 1 || number > FavouriteApps.Count)
+        {
+            StatusMessage = FavouriteApps.Count == 0 ? "No favourite apps yet — add them in Settings" : $"You have {FavouriteApps.Count} favourite app{(FavouriteApps.Count == 1 ? "" : "s")}";
+            return;
+        }
+        var app = FavouriteApps[number - 1];
+        if (OpenInFavouriteCommand.CanExecute(app)) _ = OpenInFavouriteCommand.ExecuteAsync(app);
+    }
+
+    /// <summary>Makes a favourite (or, with null, Windows' default) the app LIMBOFILES uses for the current file type.</summary>
+    [RelayCommand]
+    private void MakeDefaultForCurrent(FavouriteAppViewModel? app)
+    {
+        if (CurrentOpenExtension is not { } ext) return;
+        _vault.Sessions.SetPreference(ext, app?.AppPath, app?.Name);
+        LoadFavourites();
+        StatusMessage = app is null
+            ? $".{ext} files now open in Windows' default app ({AppAssociations.DefaultApp(ext).Name ?? "none set"})"
+            : $".{ext} files now open in {app.Name} (only inside LIMBOFILES)";
+    }
+
+    [RelayCommand]
+    private void AddFavouriteApp()
+    {
+        var exe = _dialogs.PickProgram("Choose a program to add to your favourite apps");
+        if (exe is null) return;
+        string name;
+        try
+        {
+            name = AppAssociations.FromExe(exe).Name;
+        }
+        catch
+        {
+            name = Path.GetFileNameWithoutExtension(exe);
+        }
+        _vault.Sessions.AddFavourite(exe, name);
+        LoadFavourites();
+        StatusMessage = $"Added {name} to your favourite apps";
+    }
+
+    [RelayCommand]
+    private void RemoveFavouriteApp(FavouriteAppViewModel? app)
+    {
+        if (app is null) return;
+        var defaults = app.DefaultExtensions.Count == 0 ? "" : $"\n\nIt also stops being LIMBOFILES' default for {string.Join(", ", app.DefaultExtensions.Select(e => "." + e))} (Windows' defaults are used again).";
+        if (!_dialogs.Confirm("Remove favourite app?", $"Remove {app.Name} from your favourite apps?{defaults}\n\nThe program itself isn't touched.")) return;
+        _vault.Sessions.RemoveFavourite(app.AppPath);
+        LoadFavourites();
+        StatusMessage = $"Removed {app.Name} from your favourite apps";
+    }
+
+    [RelayCommand]
+    private void MoveFavouriteUp(FavouriteAppViewModel? app) => MoveFavourite(app, -1);
+
+    [RelayCommand]
+    private void MoveFavouriteDown(FavouriteAppViewModel? app) => MoveFavourite(app, +1);
+
+    private void MoveFavourite(FavouriteAppViewModel? app, int delta)
+    {
+        if (app is null) return;
+        var order = FavouriteApps.Select(a => a.AppPath).ToList();
+        var index = order.IndexOf(app.AppPath);
+        var target = index + delta;
+        if (index < 0 || target < 0 || target >= order.Count) return;
+        (order[index], order[target]) = (order[target], order[index]);
+        _vault.Sessions.SetFavouriteOrder(order);
+        LoadFavourites();
+    }
+
+    /// <summary>Settings: the file types a favourite opens by default (taken over from other apps if needed).</summary>
+    private void SaveFavouriteExtensions(FavouriteAppViewModel app, IReadOnlyList<string> extensions)
+    {
+        var takenFrom = FavouriteApps
+            .Where(a => a.AppPath != app.AppPath)
+            .SelectMany(a => a.DefaultExtensions.Where(extensions.Contains).Select(e => $".{e} from {a.Name}"))
+            .ToList();
+        try
+        {
+            _vault.Sessions.SetDefaultExtensions(app.AppPath, app.Name, extensions);
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Saving default file types for {app.Name} failed", ex);
+            StatusMessage = "Couldn't save the file types (see the log).";
+            return;
+        }
+        StatusMessage = extensions.Count == 0
+            ? $"{app.Name} is no longer a default app"
+            : $"{app.Name} now opens {string.Join(", ", extensions.Select(e => "." + e))}" + (takenFrom.Count > 0 ? $" (moved {string.Join(", ", takenFrom)})" : "");
+        // Rebuild after the text box has finished its own update.
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(LoadFavourites);
+    }
+
+    // ===================== Suggested apps ("Suggested for .ext") =====================
+
+    /// <summary>Apps on this PC that can open the selected file (favourites excluded — they have their own row).</summary>
+    public ObservableCollection<SuggestedAppViewModel> SuggestedApps { get; } = [];
+
+    public bool HasSuggestions => SuggestedApps.Count > 0;
+
+    [ObservableProperty] private string _suggestedHeader = "SUGGESTED";
+
+    private int _suggestionVersion;
+
+    private async Task LoadSuggestionsAsync(string? extension)
+    {
+        var version = ++_suggestionVersion;
+        IReadOnlyList<SuggestedApp> found = [];
+        if (!string.IsNullOrEmpty(extension))
+        {
+            try
+            {
+                found = await AppSuggestions.ForExtensionAsync(extension);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Looking up apps for .{extension} failed: {ex.Message}");
+            }
+        }
+        if (version != _suggestionVersion) return; // the selection changed meanwhile
+
+        var favourites = FavouriteApps.Select(f => f.AppPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        SuggestedApps.Clear();
+        foreach (var app in found.Where(a => !favourites.Contains(a.ExePath)))
+            SuggestedApps.Add(new SuggestedAppViewModel(app));
+        SuggestedHeader = extension is { Length: > 0 } ? $"SUGGESTED FOR .{extension.ToUpperInvariant()}" : "SUGGESTED";
+        OnPropertyChanged(nameof(HasSuggestions));
+    }
+
+    /// <summary>One click on a suggestion: a working copy opens (or, for Blender and 3D files, is imported) in that app.</summary>
+    [RelayCommand]
+    private async Task OpenInSuggested(SuggestedAppViewModel? app)
+    {
+        if (app is null || CurrentOpenTarget() is not { } target) return;
+        await OpenWithAsync(target.Item, target.EntryPath, useDefault: false, new InstalledApp(app.Name, app.ExePath, false, true));
+    }
+
+    /// <summary>The star on a suggestion.</summary>
+    [RelayCommand]
+    private void AddSuggestedToFavourites(SuggestedAppViewModel? app)
+    {
+        if (app is null) return;
+        _vault.Sessions.AddFavourite(app.ExePath, app.Name);
+        LoadFavourites();
+        StatusMessage = $"Added {app.Name} to your favourite apps";
+    }
+
+    /// <summary>Arrow menu → Default app for .ext → a suggested app (no need to make it a favourite first).</summary>
+    [RelayCommand]
+    private void MakeSuggestedDefault(SuggestedAppViewModel? app)
+    {
+        if (app is null || CurrentOpenExtension is not { } ext) return;
+        _vault.Sessions.SetPreference(ext, app.ExePath, app.Name);
+        LoadFavourites();
+        StatusMessage = $".{ext} files now open in {app.Name} (only inside LIMBOFILES)";
+    }
+
+    /// <summary>Creates a working copy (with progress) and starts watching it.</summary>
+    private async Task<WorkspaceSession?> CreateSessionAsync(VaultItem item, string? entryPath, WorkspaceScope scope, SessionKind kind)
+    {
+        var wasBusy = IsBusy;
+        IsBusy = true;
+        ProgressText = scope == WorkspaceScope.WholeItem ? $"Preparing a working copy of “{item.OriginalName}”…" : "Preparing a working copy…";
+        try
+        {
+            var session = await Task.Run(() => _vault.Workspace.CreateAsync(item, entryPath, scope, kind));
+            AddSessionViewModel(session);
+            await ScanSessionAsync(session.Id);
+            return session;
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Creating a working copy of '{item.OriginalName}' failed", ex);
+            _dialogs.ShowError("Couldn't prepare a working copy", ex.Message);
+            return null;
+        }
+        finally
+        {
+            IsBusy = wasBusy;
+            ProgressText = "";
+        }
+    }
+
+    /// <summary>Drag-out: reuses an unchanged earlier copy, otherwise makes a new one. Returns the path to hand to the other app.</summary>
+    internal async Task<string?> PrepareDragOutAsync(VaultItem item, string? entryPath)
+    {
+        if (item.State != ItemState.Ready) return null;
+        var session = await _vault.Workspace.FindReusableDragOutAsync(item.Id, entryPath)
+                      ?? await CreateSessionAsync(item, entryPath, WorkspaceScope.SingleFile, SessionKind.DragOut);
+        return session is null ? null : _vault.Workspace.MainFilePath(session);
+    }
+
+    /// <summary>Drag-out diagnostics (which drag method ran and what the other app accepted).</summary>
+    internal void LogDragOut(string message) => _log.Info(message);
+
+    private SessionViewModel? FindSession(string? id) => Sessions.FirstOrDefault(s => s.Id == id);
+
+    [RelayCommand]
+    private void OpenSessionAgain(string? sessionId)
+    {
+        if (FindSession(sessionId) is not { } vm) return;
+        var main = _vault.Workspace.MainFilePath(vm.Session);
+        try
+        {
+            if (vm.Session.AppPath is { } app && File.Exists(app))
+            {
+                var pid = AppAssociations.Launch(app, main);
+                _vault.Workspace.RecordLaunch(vm.Id, app, vm.Session.AppName, pid);
+            }
+            else if (ShellLauncher.Open(main) is { } error)
+            {
+                _dialogs.ShowError("Can't open", error);
+                return;
+            }
+            if (_vault.Sessions.Get(vm.Id) is { } fresh) vm.Session = fresh;
+            UpdateRunningStates();
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError("Can't open", ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private void ShowSessionFolder(string? sessionId)
+    {
+        if (FindSession(sessionId) is not { } vm) return;
+        var main = _vault.Workspace.MainFilePath(vm.Session);
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{main}\"") { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Couldn't open Explorer: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task CheckSession(string? sessionId)
+    {
+        if (sessionId is null) return;
+        await ScanSessionAsync(sessionId);
+        RefreshWorkspaceInfo();
+    }
+
+    /// <summary>Imports changed and new files from a session as new items (the stored original is never overwritten).</summary>
+    [RelayCommand]
+    private async Task ImportSessionChanges(string? sessionId)
+    {
+        if (FindSession(sessionId) is not { } vm) return;
+        await ScanSessionAsync(vm.Id);
+        var files = _vault.Sessions.GetFiles(vm.Id)
+            .Where(f => f.Status is SessionFileStatus.Modified or SessionFileStatus.New).ToList();
+        if (files.Count == 0)
+        {
+            StatusMessage = "Nothing changed in this working copy";
+            return;
+        }
+
+        var list = string.Join("\n", files.Take(12).Select(f => $"• {f.RelativePath} ({(f.Status == SessionFileStatus.New ? "new" : "changed")})"));
+        if (files.Count > 12) list += $"\n…and {files.Count - 12} more";
+        if (!_dialogs.Confirm("Import changes back?",
+                $"These files will be added to LIMBOFILES as new items:\n\n{list}\n\nThe original “{vm.ItemName}” stays as it is."))
+            return;
+
+        IsBusy = true;
+        ProgressText = "Importing changes…";
+        IReadOnlyList<ImportOutcome> outcomes;
+        try
+        {
+            outcomes = await Task.Run(() => _vault.Workspace.ImportChangesAsync(vm.Id, files.Select(f => f.RelativePath).ToList()));
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError("Import failed", ex.Message);
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+        }
+
+        foreach (var outcome in outcomes.Where(o => o.Item is not null))
+            Items.Add(new ItemViewModel(outcome.Item!, _thumbnails));
+        RefreshDerived();
+        await ScanSessionAsync(vm.Id);
+        var count = outcomes.Count(o => o.Item is not null);
+        StatusMessage = $"Imported {count} changed file{(count == 1 ? "" : "s")} back as new item{(count == 1 ? "" : "s")}";
+        var problems = outcomes.Where(o => o.Status is ImportStatus.Failed or ImportStatus.Skipped).ToList();
+        if (problems.Count > 0)
+            _dialogs.ShowWarning("Some files weren't imported", string.Join("\n", problems.Select(p => $"• {Path.GetFileName(p.SourcePath)} — {p.Message}")));
+    }
+
+    /// <summary>Removes a working copy after making sure nothing is lost by accident.</summary>
+    [RelayCommand]
+    private async Task CloseSession(string? sessionId)
+    {
+        if (FindSession(sessionId) is not { } vm) return;
+        await ScanSessionAsync(vm.Id);
+        var appRunning = vm.IsRunning ? $"{vm.Session.AppName} still has it open — close it there first, or it may save into a folder that no longer exists.\n\n" : "";
+        if (_vault.Workspace.HasUnimportedChanges(vm.Id))
+        {
+            if (!_dialogs.Confirm("Discard changes?",
+                    $"{appRunning}This working copy has {vm.ChangesText.ToLowerInvariant()} that were never imported back into LIMBOFILES.\n\n" +
+                    "Delete the working copy anyway? Those changes will be gone. (Use “Import changes” first to keep them.)", destructive: true))
+                return;
+        }
+        else if (!_dialogs.Confirm("Close this session?",
+                     $"{appRunning}The working copy of “{vm.Title}” will be deleted from the workspace. Your stored item in LIMBOFILES is not affected."))
+        {
+            return;
+        }
+
+        try
+        {
+            _sessionWatcher?.Unwatch(vm.Id);
+            await Task.Run(() => _vault.Workspace.Discard(vm.Id));
+            Sessions.Remove(vm);
+            RefreshWorkspaceInfo();
+            StatusMessage = $"Closed the session for “{vm.Title}”";
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Closing session {vm.Id} failed", ex);
+            _dialogs.ShowError("Couldn't remove the working copy",
+                $"{ImportService.Describe(ex)}\n\nIf an app still has a file open, close it and try again.");
+            await ScanSessionAsync(vm.Id);
+        }
+    }
+
+    private async Task DiscardSessionQuietlyAsync(string sessionId)
+    {
+        _sessionWatcher?.Unwatch(sessionId);
+        try
+        {
+            await Task.Run(() => _vault.Workspace.Discard(sessionId));
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not remove unused session {sessionId}: {ex.Message}");
+        }
+        if (FindSession(sessionId) is { } vm) Sessions.Remove(vm);
+        RefreshWorkspaceInfo();
+    }
+
+    // ===================== Contents browser (archives & folders) =====================
+
+    [RelayCommand(CanExecute = nameof(CanBrowseSelected))]
+    private async Task BrowseSelected()
+    {
+        if (SelectedItem is not { CanBrowse: true } item) return;
+        var contents = new ContentsViewModel(this, _vault, item);
+        Contents = contents;
+        await contents.LoadAsync();
+        RefreshDerived();
+    }
+
+    private bool CanBrowseSelected() => SelectedItem is { CanBrowse: true };
+
+    /// <summary>Enter / double-click on an item: browse archives and folders, preview images.</summary>
+    [RelayCommand]
+    private async Task ActivateSelected()
+    {
+        if (SelectedItem is { CanBrowse: true }) await BrowseSelected();
+        else if (SelectedItem is { CanPreview: true }) PreviewSelected();
+    }
+
+    internal void CloseContents()
+    {
+        var owner = Contents?.Owner;
+        Contents = null;
+        if (owner is not null) SelectedItem = owner;
+        RefreshDerived();
+    }
+
+
+    /// <summary>Extracts entries (null = everything) with progress, a size warning and Cancel.</summary>
+    internal async Task ExtractAsync(ContentsViewModel contents, IReadOnlyCollection<string>? selection)
+    {
+        if (IsBusy) return;
+        var item = _vault.Items.Get(contents.Owner.Id);
+        if (item is null) return;
+
+        ExtractionPlan plan;
+        try
+        {
+            plan = _vault.Archives.Plan(item, selection);
+        }
+        catch (ArchiveException ex)
+        {
+            _dialogs.ShowError("Can't extract", ex.Message);
+            return;
+        }
+
+        if (plan.FileCount == 0)
+        {
+            StatusMessage = plan.AlreadyExtracted > 0 ? "Already extracted" : "Nothing to extract (blocked files are never extracted)";
+            return;
+        }
+        if (plan.DeclaredBytes > _vault.Archives.Limits.WarnTotalBytes && !_dialogs.Confirm("Extract a lot of data?",
+                $"This will extract {plan.FileCount:N0} files ({SizeFormatter.Format(plan.DeclaredBytes)}) into LIMBOFILES' own storage.\n\nContinue?"))
+            return;
+
+        _importCts = new CancellationTokenSource();
+        IsBusy = true;
+        CanCancel = true;
+        ProgressMax = plan.FileCount;
+        ProgressValue = 0;
+        ProgressText = $"Extracting 0 / {plan.FileCount}";
+        var progress = new Progress<ExtractProgress>(p =>
+        {
+            if (!IsBusy) return;
+            ProgressValue = p.Done;
+            ProgressText = $"Extracting {p.Done} / {p.Total}";
+        });
+
+        ExtractionResult? result = null;
+        try
+        {
+            var token = _importCts.Token;
+            result = await Task.Run(() => _vault.Archives.ExtractAsync(item, selection, progress, token));
+        }
+        catch (ArchiveException ex)
+        {
+            _dialogs.ShowError("Can't extract", ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Extraction from {item.Id} failed", ex);
+            _dialogs.ShowError("Extraction failed", ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+            CanCancel = false;
+            ProgressText = "";
+            _importCts.Dispose();
+            _importCts = null;
+        }
+
+        await contents.ReloadAsync();
+        RefreshDerived();
+        if (result is null) return;
+
+        StatusMessage = $"Extracted {result.Extracted:N0} file{(result.Extracted == 1 ? "" : "s")} ({SizeFormatter.Format(result.BytesWritten)})"
+                        + (result.Blocked > 0 ? $" · {result.Blocked} blocked file{(result.Blocked == 1 ? "" : "s")} skipped" : "")
+                        + (result.Cancelled ? " · cancelled" : "");
+        if (result.Problems.Count > 0)
+        {
+            var more = result.Problems.Count > 15 ? $"\n…and {result.Problems.Count - 15} more (see the LIMBOFILES log)." : "";
+            _dialogs.ShowWarning(result.Extracted > 0 ? "Some files need attention" : "Nothing was extracted",
+                string.Join("\n", result.Problems.Take(15).Select(p => "• " + p)) + more);
+        }
+    }
+
+    internal async Task ClearExtractedAsync(ContentsViewModel contents)
+    {
+        var item = _vault.Items.Get(contents.Owner.Id);
+        if (item is null || item.ExtractedBytes == 0 && !contents.HasExtracted) return;
+        if (!_dialogs.Confirm("Remove extracted files?",
+                $"All files extracted from \"{item.OriginalName}\" ({SizeFormatter.Format(item.ExtractedBytes)}) will be deleted from LIMBOFILES.\n\n" +
+                "The archive itself stays, so you can extract them again any time.", destructive: true))
+            return;
+        try
+        {
+            var freed = await Task.Run(() => _vault.Archives.ClearExtracted(item));
+            StatusMessage = $"Removed extracted files ({SizeFormatter.Format(freed)} freed)";
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Clearing extracted files of {item.Id} failed", ex);
+            _dialogs.ShowError("Couldn't remove extracted files", ex.Message);
+        }
+        await contents.ReloadAsync();
+        RefreshDerived();
+    }
+
+    private bool _indexing;
+
+    /// <summary>Reads the file lists of new archives in the background so search can find files inside them.</summary>
+    private async Task IndexPendingArchivesAsync()
+    {
+        if (_indexing) return;
+        _indexing = true;
+        try
+        {
+            foreach (var vm in Items.Where(i => i.Item is { IsArchive: true, IndexState: IndexState.None, State: ItemState.Ready }).ToList())
+            {
+                try
+                {
+                    await Task.Run(() => _vault.Archives.Index(vm.Item));
+                }
+                catch (Exception)
+                {
+                    // Recorded on the item (shown as "Unreadable archive").
+                }
+                if (_vault.Items.Get(vm.Id) is { } fresh) vm.Item = fresh;
+            }
+        }
+        finally
+        {
+            _indexing = false;
+        }
+        if (IsSearching)
+        {
+            _searchEntryMatches = FindEntryMatches(SearchText);
+            RefreshView();
+        }
+    }
+
+    public async Task InitializeAsync(string[] startupFiles)
+    {
+        IsBusy = true;
+        ProgressText = "Opening vault…";
+        try
+        {
+            var (report, items) = await Task.Run(() =>
+            {
+                var r = _vault.Recovery.Run();
+                return (r, _vault.Items.GetAll());
+            });
+
+            foreach (var item in items) Items.Add(new ItemViewModel(item, _thumbnails));
+            RefreshDerived();
+
+            if (report.HasMessages)
+                _dialogs.ShowInfo("LIMBOFILES checked its vault", string.Join("\n\n", report.Messages.Take(12)));
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Initialisation failed", ex);
+            _dialogs.ShowError("LIMBOFILES", $"LIMBOFILES couldn't load its vault.\n\n{ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+        }
+
+        _ = IndexPendingArchivesAsync();
+        LoadFavourites();
+        StartCleanupSchedule();
+        await LoadSessionsAsync();
+        if (startupFiles.Length > 0) await ImportPathsAsync(startupFiles, ImportMode.Copy);
+        await RunCleanupAsync(manual: false);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartImport))]
+    private async Task ImportFilesAsync()
+    {
+        var files = _dialogs.PickFiles("Import files into LIMBOFILES (originals stay where they are)");
+        if (files is { Length: > 0 }) await ImportPathsAsync(files, ImportMode.Copy);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartImport))]
+    private async Task MoveFilesAsync()
+    {
+        var files = _dialogs.PickFiles("Move files into LIMBOFILES (originals go to the Recycle Bin)");
+        if (files is { Length: > 0 }) await ImportPathsAsync(files, ImportMode.Move);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartImport))]
+    private async Task ImportFoldersAsync()
+    {
+        var folders = _dialogs.PickFolders("Import folders into LIMBOFILES (originals stay where they are)");
+        if (folders is { Length: > 0 }) await ImportPathsAsync(folders, ImportMode.Copy);
+    }
+
+    private bool CanStartImport() => !IsBusy;
+
+    [RelayCommand]
+    private void CancelImport() => _importCts?.Cancel();
+
+    /// <summary>Imports files from the file dialog, drag-and-drop or the command line.</summary>
+    public async Task ImportPathsAsync(IReadOnlyList<string> paths, ImportMode mode)
+    {
+        if (paths.Count == 0) return;
+        if (IsBusy)
+        {
+            _dialogs.ShowInfo("LIMBOFILES is busy", "Please wait until the current import has finished.");
+            return;
+        }
+
+        if (mode == ImportMode.Move && !_dialogs.Confirm("Move into LIMBOFILES?",
+                $"{paths.Count} item{(paths.Count == 1 ? "" : "s")} will be copied into LIMBOFILES.\n\n" +
+                "After LIMBOFILES has verified each copy, the original is sent to the Recycle Bin. " +
+                "Files on network drives have no Recycle Bin and are deleted instead.\n\nContinue?"))
+            return;
+
+        _importCts = new CancellationTokenSource();
+        IsBusy = true;
+        CanCancel = true;
+        ProgressMax = paths.Count;
+        ProgressValue = 0;
+        ProgressText = $"Importing 0 / {paths.Count}";
+        StatusMessage = "";
+
+        var progress = new Progress<ImportProgress>(p =>
+        {
+            if (!IsBusy) return;
+            ProgressValue = p.Completed;
+            ProgressText = $"Importing {p.Completed} / {p.Total}";
+        });
+
+        IReadOnlyList<ImportOutcome> results;
+        try
+        {
+            var token = _importCts.Token;
+            results = await Task.Run(() => _vault.Import.ImportAsync(paths, mode, progress, token));
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Import batch failed", ex);
+            _dialogs.ShowError("Import failed", ex.Message);
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+            CanCancel = false;
+            ProgressText = "";
+            _importCts.Dispose();
+            _importCts = null;
+        }
+
+        ItemViewModel? last = null;
+        foreach (var result in results)
+        {
+            if (result.Item is null) continue;
+            last = new ItemViewModel(result.Item, _thumbnails);
+            Items.Add(last);
+        }
+        RefreshDerived();
+        if (last is not null && _view.Contains(last)) SelectedItem = last;
+        _ = IndexPendingArchivesAsync();
+
+        var imported = results.Count(r => r.Item is not null);
+        var cancelled = results.Count(r => r.Status == ImportStatus.Skipped && r.Message?.StartsWith("Cancelled") == true);
+        StatusMessage = imported == 0 ? "Nothing imported" : $"Imported {imported} item{(imported == 1 ? "" : "s")}";
+        if (cancelled > 0) StatusMessage += $" · {cancelled} cancelled";
+
+        var problems = results
+            .Where(r => r.Status is ImportStatus.Failed or ImportStatus.ImportedSourceKept or ImportStatus.ImportedWithNotes
+                        || (r.Status == ImportStatus.Skipped && r.Message?.StartsWith("Cancelled") != true))
+            .ToList();
+        if (problems.Count > 0)
+        {
+            var lines = problems.Take(15).Select(p => $"• {Path.GetFileName(p.SourcePath)} — {p.Message}");
+            var more = problems.Count > 15 ? $"\n…and {problems.Count - 15} more (see the LIMBOFILES log)." : "";
+            _dialogs.ShowWarning(
+                imported > 0 ? "Some items need attention" : "Nothing was imported",
+                string.Join("\n", lines) + more);
+        }
+    }
+
+    // ===================== Save / Delete / Empty =====================
+
+    private bool IsAppRunning(WorkspaceSession session) =>
+        session.ProcessId is { } pid && AppAssociations.IsRunning(pid, session.StartedUtc);
+
+    // ===================== Multi-select =====================
+
+    /// <summary>All selected items (Ctrl/Shift+click, Ctrl+A). <see cref="SelectedItem"/> is the first of them.</summary>
+    public IReadOnlyList<ItemViewModel> SelectedItems { get; private set; } = [];
+
+    public bool IsMultiSelect => SelectedItems.Count > 1;
+
+    public string MultiSelectionTitle => $"{SelectedItems.Count} items selected";
+
+    public string MultiSelectionInfo
+    {
+        get
+        {
+            var bytes = SelectedItems.Sum(i => i.Item.TotalStoredBytes);
+            var kinds = SelectedItems.GroupBy(i => i.TypeLabel).OrderByDescending(g => g.Count())
+                .Select(g => $"{g.Count()} × {g.Key}").Take(4);
+            return $"{SizeFormatter.Format(bytes)} · {string.Join(", ", kinds)}";
+        }
+    }
+
+    internal void SetSelectedItems(IReadOnlyList<ItemViewModel> items)
+    {
+        SelectedItems = items;
+        OnPropertyChanged(nameof(SelectedItems));
+        OnPropertyChanged(nameof(IsMultiSelect));
+        OnPropertyChanged(nameof(MultiSelectionTitle));
+        OnPropertyChanged(nameof(MultiSelectionInfo));
+        SaveSelectedCommand.NotifyCanExecuteChanged();
+        DeleteSelectedCommand.NotifyCanExecuteChanged();
+        CompareSelectedCommand.NotifyCanExecuteChanged();
+        RefreshOpenTarget();
+    }
+
+    /// <summary>The items an action applies to: the whole selection, or just the current item.</summary>
+    private IReadOnlyList<ItemViewModel> ActionItems =>
+        SelectedItems.Count > 1 ? SelectedItems : SelectedItem is { } item ? [item] : [];
+
+    private static bool IsComparable(ItemViewModel item) =>
+        item.IsAvailable && item.CanPreview && ViewerFormats.KindOf(item.Item.Extension) is ViewerKind.Raster or ViewerKind.AnimatedGif;
+
+    /// <summary>Side-by-side comparison of two selected images (stored originals, read-only).</summary>
+    [RelayCommand(CanExecute = nameof(CanCompareSelected))]
+    private void CompareSelected()
+    {
+        if (!CanCompareSelected()) return;
+        CompareSource Source(ItemViewModel i) => new(i.Name, _vault.Paths.OriginalFile(i.Id, i.Name), i.SizeBytes);
+        _dialogs.ShowCompare(Source(SelectedItems[0]), Source(SelectedItems[1]));
+    }
+
+    private bool CanCompareSelected() => SelectedItems.Count == 2 && SelectedItems.All(IsComparable);
+
+    /// <summary>Saves several items into one folder; afterwards offers to remove the ones that were saved completely.</summary>
+    private async Task SaveManyAsync(IReadOnlyList<ItemViewModel> owners)
+    {
+        if (IsBusy) return;
+        var folder = PickSaveFolder($"Save {owners.Count} items to…");
+        if (folder is null) return;
+
+        _importCts = new CancellationTokenSource();
+        IsBusy = true;
+        CanCancel = true;
+        ProgressMax = owners.Count;
+        ProgressValue = 0;
+        var saved = new List<ItemViewModel>();
+        var problems = new List<string>();
+        long bytes = 0;
+        var cancelled = false;
+        try
+        {
+            foreach (var owner in owners)
+            {
+                if (_importCts.IsCancellationRequested)
+                {
+                    cancelled = true;
+                    break;
+                }
+                ProgressText = $"Saving and verifying {ProgressValue + 1} / {owners.Count}";
+                if (_vault.Items.Get(owner.Id) is not { State: ItemState.Ready } item)
+                {
+                    problems.Add($"{owner.Name}: not available right now");
+                    ProgressValue++;
+                    continue;
+                }
+                try
+                {
+                    var token = _importCts.Token;
+                    var result = await Task.Run(() => _vault.Export.SaveItemAsync(item, null, folder, null, token));
+                    bytes += result.Bytes;
+                    if (result.IsComplete) saved.Add(owner);
+                    else problems.AddRange(result.Problems.Select(p => $"{owner.Name}: {p}"));
+                    if (result.Cancelled) cancelled = true;
+                    if (_vault.Items.Get(item.Id) is { } fresh) owner.Item = fresh;
+                }
+                catch (Exception ex)
+                {
+                    _log.Error($"Saving '{owner.Name}' failed", ex);
+                    problems.Add($"{owner.Name}: {ImportService.Describe(ex)}");
+                }
+                ProgressValue++;
+                if (cancelled) break;
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+            CanCancel = false;
+            ProgressText = "";
+            _importCts.Dispose();
+            _importCts = null;
+        }
+
+        var shortName = Path.GetFileName(folder.TrimEnd('\\')) is { Length: > 0 } n ? n : folder;
+        StatusMessage = $"Saved {saved.Count} of {owners.Count} items to “{shortName}” ({SizeFormatter.Format(bytes)}, verified)" + (cancelled ? " · cancelled" : "");
+        if (problems.Count > 0 || cancelled)
+        {
+            _dialogs.ShowWarning(saved.Count > 0 ? "Not everything was saved" : "Nothing was saved",
+                string.Join("\n", problems.Take(12).Select(p => "• " + p)) + (cancelled ? "\n• Cancelled — items saved before that are complete and verified." : "") +
+                "\n\nNothing was removed from LIMBOFILES.");
+            return;
+        }
+        if (_dialogs.Confirm("Saved — also remove them from LIMBOFILES?",
+                $"All {saved.Count} items were saved and verified in:\n{folder}\n\n" +
+                "Do you also want to remove LIMBOFILES' copies now?\n\nYes = remove them from LIMBOFILES (the saved copies stay)\nNo = keep them in LIMBOFILES as well", destructive: true))
+            await DeleteItemsAsync(saved, confirm: false);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSaveSelected))]
+    private async Task SaveSelected()
+    {
+        if (Contents is null && SelectedItems.Count > 1)
+        {
+            await SaveManyAsync(SelectedItems.ToList());
+            return;
+        }
+        if (Contents is { } contents)
+        {
+            // Inside the contents browser Ctrl+S saves the selected files, not the whole archive/folder.
+            if (contents.SaveSelectedCommand.CanExecute(null)) await contents.SaveSelectedCommand.ExecuteAsync(null);
+            return;
+        }
+        if (SelectedItem is { } item) await SaveAsync(item, null);
+    }
+
+    private bool CanSaveSelected() => !IsBusy && ActionItems.Count > 0 && ActionItems.All(i => i.IsAvailable);
+
+    /// <summary>Settings → Saving: choose the folder the Save dialog starts in.</summary>
+    internal bool PickDefaultSaveFolder()
+    {
+        var folder = _dialogs.PickFolder("Folder that “Save to folder…” starts in", Settings.LastSaveFolder);
+        if (folder is null) return false;
+        if (_vault.Paths.Contains(folder))
+        {
+            _dialogs.ShowWarning("Choose another folder", "That folder is inside LIMBOFILES' own storage. Pick a folder outside it.");
+            return false;
+        }
+        UpdateSettings(s => s with { LastSaveFolder = folder });
+        return true;
+    }
+
+    private string? PickSaveFolder(string title)
+    {
+        var folder = _dialogs.PickFolder(title, Settings.LastSaveFolder);
+        if (folder is null) return null;
+        if (_vault.Paths.Contains(folder))
+        {
+            _dialogs.ShowWarning("Choose another folder", "That folder is inside LIMBOFILES' own storage. Pick a folder outside it, e.g. in Documents or on another drive.");
+            return null;
+        }
+        UpdateSettings(s => s with { LastSaveFolder = folder });
+        return folder;
+    }
+
+    /// <summary>
+    /// Save: a verified copy of the item (or of the selected files inside it) goes to a folder the user picks.
+    /// Afterwards — and only when everything was saved — the user may choose to remove LIMBOFILES' copy.
+    /// </summary>
+    internal async Task SaveAsync(ItemViewModel owner, IReadOnlyCollection<string>? entryPaths)
+    {
+        if (IsBusy || _vault.Items.Get(owner.Id) is not { } item) return;
+        var what = entryPaths is null ? $"“{item.OriginalName}”"
+            : entryPaths.Count == 1 ? $"“{entryPaths.First()[(entryPaths.First().LastIndexOf('/') + 1)..]}”"
+            : $"{entryPaths.Count} selected items";
+        var folder = PickSaveFolder($"Save {what} to…");
+        if (folder is null) return;
+
+        _importCts = new CancellationTokenSource();
+        IsBusy = true;
+        CanCancel = true;
+        ProgressValue = 0;
+        ProgressMax = 1;
+        ProgressText = "Saving…";
+        var progress = new Progress<ExportProgress>(p =>
+        {
+            if (!IsBusy) return;
+            ProgressMax = Math.Max(1, p.Total);
+            ProgressValue = p.Done;
+            ProgressText = $"Saving and verifying {p.Done} / {p.Total}";
+        });
+
+        ExportResult result;
+        try
+        {
+            var token = _importCts.Token;
+            result = await Task.Run(() => _vault.Export.SaveItemAsync(item, entryPaths, folder, progress, token));
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Saving '{item.OriginalName}' failed", ex);
+            _dialogs.ShowError("Couldn't save", ImportService.Describe(ex));
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+            CanCancel = false;
+            ProgressText = "";
+            _importCts.Dispose();
+            _importCts = null;
+        }
+
+        if (_vault.Items.Get(item.Id) is { } fresh) owner.Item = fresh;
+        var where = result.SavedPaths.Count == 1 ? result.SavedPaths[0] : folder;
+        if (!result.IsComplete)
+        {
+            StatusMessage = result.Files > 0 ? $"Saved {result.Files} file{(result.Files == 1 ? "" : "s")} to {folder} — some need attention" : "Nothing was saved";
+            var lines = result.Problems.Take(12).Select(p => "• " + p).ToList();
+            if (result.Cancelled) lines.Add("• Cancelled — files saved before that are complete and verified.");
+            _dialogs.ShowWarning(result.Files > 0 ? "Not everything was saved" : "Nothing was saved",
+                string.Join("\n", lines) + "\n\nNothing was removed from LIMBOFILES.");
+            return;
+        }
+
+        StatusMessage = $"Saved {what} to “{(Path.GetFileName(folder.TrimEnd('\\')) is { Length: > 0 } shortName ? shortName : folder)}” ({SizeFormatter.Format(result.Bytes)}, verified)";
+        if (entryPaths is not null) return; // part of an item: the item itself stays
+
+        if (_dialogs.Confirm("Saved — also remove it from LIMBOFILES?",
+                $"{what} was saved and verified:\n{where}\n\n" +
+                "Do you also want to remove LIMBOFILES' copy now?\n\nYes = remove it from LIMBOFILES (the saved copy stays where you saved it)\nNo = keep it in LIMBOFILES as well", destructive: true))
+            await DeleteItemsAsync([owner], confirm: false);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDeleteSelected))]
+    private Task DeleteSelectedAsync() => DeleteItemsAsync(ActionItems, confirm: true);
+
+    private bool CanDeleteSelected() => ActionItems.Count > 0 && !IsBusy;
+
+    /// <summary>Deletes items together with their working copies that are safe to remove; shows exactly what happens first.</summary>
+    private async Task DeleteItemsAsync(IReadOnlyList<ItemViewModel> items, bool confirm)
+    {
+        if (IsBusy || items.Count == 0) return;
+        RemovalPlan plan;
+        try
+        {
+            plan = await _vault.Removal.PlanDeleteAsync(items.Select(i => i.Id).ToList(), IsAppRunning);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Planning a delete failed", ex);
+            _dialogs.ShowError("Couldn't delete", ex.Message);
+            return;
+        }
+        if (plan.Items.Count == 0) return;
+
+        var name = plan.Items.Count == 1 ? $"“{plan.Items[0].OriginalName}”" : $"{plan.Items.Count} items";
+        var removed = plan.RemovedSessions;
+        var kept = plan.KeptSessions;
+        var message = $"{name} ({SizeFormatter.Format(plan.Items.Sum(i => i.SizeBytes))}) will be permanently deleted from LIMBOFILES.";
+        if (plan.Items.Count > 1)
+            message += "\n" + string.Join("", plan.Items.Take(8).Select(i => $"\n   {i.OriginalName}")) +
+                       (plan.Items.Count > 8 ? $"\n   …and {plan.Items.Count - 8} more" : "");
+        var extracted = plan.Items.Sum(i => i.ExtractedBytes);
+        var details = "";
+        if (extracted > 0) details += $"\n• Everything extracted from it ({SizeFormatter.Format(extracted)}) goes too.";
+        if (removed.Count > 0)
+            details += $"\n• {removed.Count} working cop{(removed.Count == 1 ? "y" : "ies")} without changes ({SizeFormatter.Format(plan.SessionBytes)}) {(removed.Count == 1 ? "is" : "are")} removed too.";
+        foreach (var s in kept.Take(6))
+        {
+            details += s.KeepReason switch
+            {
+                SessionKeepReason.UnimportedChanges => $"\n• KEPT: the working copy “{s.Session.DisplayName}” has edits that were never imported or saved — resolve it under Sessions.",
+                SessionKeepReason.AppRunning => $"\n• KEPT: the working copy “{s.Session.DisplayName}” is still open in {s.Session.AppName}.",
+                _ => "",
+            };
+        }
+        if (kept.Count > 6) details += $"\n• …and {kept.Count - 6} more working copies are kept.";
+        if (details.Length > 0) message += "\n" + details;
+        message += "\n\nThis can't be undone. Files outside LIMBOFILES are not affected.";
+
+        if (confirm && !_dialogs.Confirm("Delete from LIMBOFILES?", message, destructive: true)) return;
+        await ExecuteRemovalAsync(plan, "Deleting…");
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEmpty))]
+    private async Task EmptyLimboFiles()
+    {
+        if (IsBusy) return;
+        IsBusy = true;
+        ProgressText = "Checking working copies…";
+        EmptyRequest request;
+        try
+        {
+            var keep = await _vault.Removal.PlanEmptyAsync(keepPinned: true, IsAppRunning);
+            var all = await _vault.Removal.PlanEmptyAsync(keepPinned: false, IsAppRunning);
+            request = new EmptyRequest(keep, all);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Planning Empty LIMBOFILES failed", ex);
+            _dialogs.ShowError("Couldn't empty LIMBOFILES", ex.Message);
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+        }
+
+        foreach (var vm in Sessions) // the planning scan refreshed every working copy
+            vm.Update(WorkspaceService.Summarize(_vault.Sessions.GetFiles(vm.Id)), _vault.Sessions.GetFiles(vm.Id));
+        if (_dialogs.ShowEmpty(request) is not { } plan) return;
+        await ExecuteRemovalAsync(plan, "Emptying LIMBOFILES…");
+        if (SettingsPage is { } page) _ = page.RefreshStorageAsync();
+    }
+
+    private bool CanEmpty() => !IsBusy;
+
+    private async Task ExecuteRemovalAsync(RemovalPlan plan, string text)
+    {
+        IsBusy = true;
+        ProgressValue = 0;
+        ProgressMax = Math.Max(1, plan.Items.Count + plan.Sessions.Count);
+        ProgressText = text;
+        var progress = new Progress<ExportProgress>(p =>
+        {
+            if (!IsBusy) return;
+            ProgressValue = p.Done;
+        });
+        foreach (var s in plan.RemovedSessions) _sessionWatcher?.Unwatch(s.Session.Id);
+
+        RemovalResult result;
+        try
+        {
+            result = await Task.Run(() => _vault.Removal.ExecuteAsync(plan, IsAppRunning, progress));
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Removing items failed", ex);
+            _dialogs.ShowError("Couldn't delete everything", ex.Message);
+            await ReloadAfterRemovalAsync();
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+        }
+
+        await ReloadAfterRemovalAsync();
+        var deleted = result.DeletedItemIds.Count;
+        StatusMessage = $"Deleted {deleted} item{(deleted == 1 ? "" : "s")}" +
+                        (result.RemovedSessionIds.Count > 0 ? $" and {result.RemovedSessionIds.Count} working cop{(result.RemovedSessionIds.Count == 1 ? "y" : "ies")}" : "") +
+                        $" · {SizeFormatter.Format(result.BytesFreed)} freed" +
+                        (result.KeptSessionIds.Count > 0 ? $" · {result.KeptSessionIds.Count} working cop{(result.KeptSessionIds.Count == 1 ? "y" : "ies")} kept (see Sessions)" : "");
+        if (result.Problems.Count > 0)
+            _dialogs.ShowWarning("Some things couldn't be deleted",
+                string.Join("\n", result.Problems.Take(12).Select(p => "• " + p)) + "\n\nLIMBOFILES will try again the next time it starts.");
+    }
+
+    /// <summary>Brings the item and session lists in line with the database after a delete.</summary>
+    private async Task ReloadAfterRemovalAsync()
+    {
+        foreach (var vm in Items.ToList())
+        {
+            if (_vault.Items.Get(vm.Id) is { } current)
+            {
+                if (current != vm.Item) vm.Item = current;
+                continue;
+            }
+            Items.Remove(vm);
+            QuickResults.Remove(vm);
+            if (SelectedItem == vm) SelectedItem = null;
+        }
+        foreach (var vm in Sessions.ToList())
+        {
+            if (_vault.Sessions.Get(vm.Id) is not null) continue;
+            _sessionWatcher?.Unwatch(vm.Id);
+            Sessions.Remove(vm);
+        }
+        foreach (var vm in Sessions.ToList()) await ScanSessionAsync(vm.Id);
+        RefreshWorkspaceInfo();
+        RefreshDerived();
+    }
+
+    /// <summary>Saves the changed and new files of a working copy to a permanent folder (structure kept).</summary>
+    [RelayCommand]
+    private async Task SaveSessionChanges(string? sessionId)
+    {
+        if (FindSession(sessionId) is not { } vm || IsBusy) return;
+        await ScanSessionAsync(vm.Id);
+        var files = _vault.Sessions.GetFiles(vm.Id)
+            .Where(f => f.Status is SessionFileStatus.Modified or SessionFileStatus.New)
+            .Select(f => f.RelativePath).ToList();
+        if (files.Count == 0)
+        {
+            StatusMessage = "Nothing changed in this working copy";
+            return;
+        }
+        var folder = PickSaveFolder($"Save the {(files.Count == 1 ? "changed file" : $"{files.Count} changed files")} of “{vm.Title}” to…");
+        if (folder is null) return;
+
+        IsBusy = true;
+        ProgressText = "Saving…";
+        ExportResult result;
+        try
+        {
+            result = await _vault.Export.SaveFilesAsync(_vault.Workspace.SessionPath(vm.Session), files, folder);
+            var savedOk = files.Where(f => !result.Problems.Any(p => p.StartsWith(f + ":", StringComparison.OrdinalIgnoreCase))).ToList();
+            if (result.Files > 0) _vault.Workspace.MarkSaved(vm.Id, savedOk);
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Saving session {vm.Id} failed", ex);
+            _dialogs.ShowError("Couldn't save", ImportService.Describe(ex));
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+        }
+
+        await ScanSessionAsync(vm.Id);
+        StatusMessage = $"Saved {result.Files} file{(result.Files == 1 ? "" : "s")} to “{Path.GetFileName(folder.TrimEnd('\\'))}” (verified)";
+        if (!result.IsComplete)
+            _dialogs.ShowWarning("Not everything was saved", string.Join("\n", result.Problems.Take(12).Select(p => "• " + p)));
+    }
+    // ===================== Pins =====================
+
+    public string SelectedPinLabel => SelectedItem?.IsPinned == true ? "Unpin" : "Pin";
+
+    [RelayCommand(CanExecute = nameof(CanTogglePinSelected))]
+    private void TogglePinSelected()
+    {
+        if (SelectedItem is { } item) TogglePin(item);
+    }
+
+    private bool CanTogglePinSelected() => SelectedItem is not null;
+
+    private void TogglePin(ItemViewModel item)
+    {
+        var pinned = !item.IsPinned;
+        try
+        {
+            _vault.Items.SetPinned(item.Id, pinned);
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Could not change pin for {item.Id}", ex);
+            _dialogs.ShowError("Couldn't pin", ex.Message);
+            return;
+        }
+        item.Item = item.Item with { IsPinned = pinned };
+        StatusMessage = pinned ? $"Pinned \"{item.Name}\" to the quick menu" : $"Unpinned \"{item.Name}\"";
+        OnPropertyChanged(nameof(SelectedPinLabel));
+    }
+
+    // ===================== Quick menu (Q) =====================
+
+    private const int QuickRecentCount = 12;
+    private const int QuickMaxResults = 40;
+
+    /// <summary>Pinned items first, then the most recent — or search results while typing.</summary>
+    public ObservableCollection<ItemViewModel> QuickResults { get; } = [];
+
+    [ObservableProperty] private bool _isQuickMenuOpen;
+    [ObservableProperty] private string _quickSearch = "";
+    [ObservableProperty] private ItemViewModel? _quickSelected;
+
+    public bool QuickIsEmpty => QuickResults.Count == 0;
+
+    public string QuickEmptyText => string.IsNullOrWhiteSpace(QuickSearch)
+        ? "Nothing here yet — import files, or pin your favourites to keep them at the top."
+        : $"No item names match “{QuickSearch.Trim()}”. ";
+
+    public string QuickHeader => string.IsNullOrWhiteSpace(QuickSearch)
+        ? "PINNED & RECENT"
+        : $"{QuickResults.Count} MATCH{(QuickResults.Count == 1 ? "" : "ES")}";
+
+    /// <summary>Asks the window to scroll an item into view after the quick menu picked it.</summary>
+    public event EventHandler<ItemViewModel>? RevealRequested;
+
+    partial void OnQuickSearchChanged(string value) => RefreshQuickResults();
+
+    [RelayCommand]
+    private void OpenQuickMenu()
+    {
+        QuickSearch = "";
+        RefreshQuickResults();
+        IsQuickMenuOpen = true;
+    }
+
+    [RelayCommand]
+    private void CloseQuickMenu() => IsQuickMenuOpen = false;
+
+    private void RefreshQuickResults()
+    {
+        var available = Items.Where(i => i.IsAvailable);
+        List<ItemViewModel> results;
+        if (string.IsNullOrWhiteSpace(QuickSearch))
+        {
+            var pinned = available.Where(i => i.IsPinned).OrderBy(i => i.Name, NaturalStringComparer.Instance);
+            var recent = available.Where(i => !i.IsPinned).OrderByDescending(i => i.ImportedAtUtc).Take(QuickRecentCount);
+            results = pinned.Concat(recent).ToList();
+        }
+        else
+        {
+            var contentMatches = FindEntryMatches(QuickSearch);
+            results = available.Where(i => ItemQuery.MatchesSearch(i.Item, QuickSearch) || contentMatches.Contains(i.Id))
+                .OrderByDescending(i => i.IsPinned).ThenByDescending(i => i.ImportedAtUtc)
+                .Take(QuickMaxResults).ToList();
+        }
+
+        var keep = QuickSelected;
+        QuickResults.Clear();
+        foreach (var item in results) QuickResults.Add(item);
+        QuickSelected = keep is not null && QuickResults.Contains(keep) ? keep : QuickResults.FirstOrDefault();
+        OnPropertyChanged(nameof(QuickIsEmpty));
+        OnPropertyChanged(nameof(QuickEmptyText));
+        OnPropertyChanged(nameof(QuickHeader));
+    }
+
+    public void MoveQuickSelection(int delta)
+    {
+        if (QuickResults.Count == 0) return;
+        var index = QuickSelected is null ? -1 : QuickResults.IndexOf(QuickSelected);
+        QuickSelected = QuickResults[Math.Clamp(index + delta, 0, QuickResults.Count - 1)];
+    }
+
+    /// <summary>Enter: preview images inside LIMBOFILES; anything else is shown in the main window.</summary>
+    [RelayCommand]
+    private void QuickActivate()
+    {
+        if (QuickSelected is not { } item) return;
+        IsQuickMenuOpen = false;
+        Reveal(item);
+        if (item.CanPreview) PreviewSelected();
+    }
+
+    /// <summary>Ctrl+Enter: open with the default Windows app.</summary>
+    [RelayCommand]
+    private void QuickOpen()
+    {
+        if (QuickSelected is not { } item) return;
+        IsQuickMenuOpen = false;
+        Reveal(item);
+        if (item.CanOpen) _ = OpenSelected();
+    }
+
+    /// <summary>Shift+Enter: just select it in the main window.</summary>
+    [RelayCommand]
+    private void QuickReveal()
+    {
+        if (QuickSelected is not { } item) return;
+        IsQuickMenuOpen = false;
+        Reveal(item);
+    }
+
+    /// <summary>Ctrl+P: pin or unpin without leaving the quick menu.</summary>
+    [RelayCommand]
+    private void QuickTogglePin()
+    {
+        if (QuickSelected is not { } item) return;
+        TogglePin(item);
+        RefreshQuickResults();
+    }
+
+    private void Reveal(ItemViewModel item)
+    {
+        if (!_view.Contains(item))
+        {
+            SearchText = "";
+            SelectedCategory = Categories[0];
+        }
+        SelectedItem = item;
+        RevealRequested?.Invoke(this, item);
+    }
+
+    private void RefreshDerived()
+    {
+        foreach (var category in Categories)
+            category.Count = Items.Count(category.Matches);
+
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(EmptyTitle));
+        OnPropertyChanged(nameof(EmptySubtitle));
+        OnPropertyChanged(nameof(ShowEmptyImport));
+        OnPropertyChanged(nameof(CategorySummary));
+        OnPropertyChanged(nameof(ItemCountText));
+        OnPropertyChanged(nameof(UsedText));
+        OnPropertyChanged(nameof(FreeText));
+    }
+}

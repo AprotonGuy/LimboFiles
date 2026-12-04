@@ -1,0 +1,68 @@
+<Window x:Class="LimboFiles.App.CompareWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="1280" Height="780" MinWidth="700" MinHeight="420" WindowStartupLocation="CenterOwner"
+        Background="{StaticResource Limbo.Bg}" Foreground="{StaticResource Limbo.Text}"
+        FontFamily="{StaticResource Limbo.Font}" FontSize="13" Title="Compare images"
+        PreviewKeyDown="OnKeyDown">
+    <DockPanel>
+        <!-- Toolbar -->
+        <Border DockPanel.Dock="Top" Background="{StaticResource Limbo.Sidebar}" BorderBrush="{StaticResource Limbo.Border}" BorderThickness="0,0,0,1" Padding="14,10">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <ToggleButton x:Name="MatchToggle" IsChecked="True" Click="OnMatchSize" Margin="0,0,10,0" Padding="12,7"
+                                  Content="Match size" ToolTip="Show both images at the same size even when their resolutions differ (M). Off = same pixel scale."
+                                  AutomationProperties.Name="Match size" />
+                    <Button Style="{StaticResource Limbo.Button}" Click="OnFit" Margin="0,0,6,0" Content="Fit" ToolTip="Fit both (0)" AutomationProperties.Name="Fit" />
+                    <Button Style="{StaticResource Limbo.Button}" Click="OnActual" Margin="0,0,6,0" Content="1:1" ToolTip="Actual size (1)" AutomationProperties.Name="Actual size" />
+                    <Button Style="{StaticResource Limbo.Button}" Click="OnSwap" Margin="0,0,6,0" ToolTip="Swap left and right (S)" AutomationProperties.Name="Swap">
+                        <TextBlock Text="&#xE8AB;" Style="{StaticResource Limbo.Icon}" />
+                    </Button>
+                    <Button Style="{StaticResource Limbo.Button}" Click="OnBackground" Content="Background" ToolTip="Change background (B)" AutomationProperties.Name="Background" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Compare" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock x:Name="ZoomText" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}" AutomationProperties.Name="Zoom" />
+                    <TextBlock Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextFaint}"
+                               Text="Zoom and pan move both images together · wheel to zoom · drag to pan" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="2" />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="14,8,14,6">
+                    <TextBlock x:Name="LeftName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Left image name" />
+                    <TextBlock x:Name="LeftInfo" FontSize="12" Foreground="{StaticResource Limbo.TextDim}" />
+                </StackPanel>
+                <Border x:Name="LeftPane" ClipToBounds="True" Background="Transparent" Cursor="SizeAll"
+                        MouseWheel="OnWheel" MouseLeftButtonDown="OnPanStart" MouseMove="OnPanMove" MouseLeftButtonUp="OnPanEnd" SizeChanged="OnPaneSize">
+                    <Canvas>
+                        <Image x:Name="LeftImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Canvas>
+                </Border>
+            </DockPanel>
+
+            <Border Grid.Column="1" Background="{StaticResource Limbo.Border}" />
+
+            <DockPanel Grid.Column="2">
+                <StackPanel DockPanel.Dock="Top" Margin="14,8,14,6">
+                    <TextBlock x:Name="RightName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Right image name" />
+                    <TextBlock x:Name="RightInfo" FontSize="12" Foreground="{StaticResource Limbo.TextDim}" />
+                </StackPanel>
+                <Border x:Name="RightPane" ClipToBounds="True" Background="Transparent" Cursor="SizeAll"
+                        MouseWheel="OnWheel" MouseLeftButtonDown="OnPanStart" MouseMove="OnPanMove" MouseLeftButtonUp="OnPanEnd" SizeChanged="OnPaneSize">
+                    <Canvas>
+                        <Image x:Name="RightImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Canvas>
+                </Border>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

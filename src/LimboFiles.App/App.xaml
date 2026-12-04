@@ -1,0 +1,43 @@
+<Application x:Class="LimboFiles.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ThemeMode="Dark"
+             ShutdownMode="OnMainWindowClose">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- All LIMBOFILES colours, fonts and control styles live in this one file. -->
+                <!-- First: the colour tokens (swapped for Tokens.Light.xaml at start-up when the light theme is chosen). -->
+                <ResourceDictionary Source="Themes/Tokens.Dark.xaml" />
+                <ResourceDictionary Source="Themes/LimboTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Brand accent for Windows 11 controls. These must live here (not in a merged dictionary):
+                 keys defined directly on the application outrank the built-in Fluent theme. -->
+            <Color x:Key="{x:Static SystemColors.AccentColorKey}">#446077</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorLight1Key}">#5A7A90</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorLight2Key}">#729AA1</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorLight3Key}">#CAEBE0</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorDark1Key}">#3A5266</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorDark2Key}">#2E3850</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorDark3Key}">#1E182E</Color>
+            <Color x:Key="SystemAccentColor">#446077</Color>
+            <Color x:Key="SystemAccentColorLight1">#5A7A90</Color>
+            <Color x:Key="SystemAccentColorLight2">#729AA1</Color>
+            <Color x:Key="SystemAccentColorLight3">#CAEBE0</Color>
+            <Color x:Key="SystemAccentColorDark1">#3A5266</Color>
+            <Color x:Key="SystemAccentColorDark2">#2E3850</Color>
+            <Color x:Key="SystemAccentColorDark3">#1E182E</Color>
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#729AA1" />
+            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#CC729AA1" />
+            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#99729AA1" />
+            <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#5C2E3850" />
+            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#CAEBE0" />
+            <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#CAEBE0" />
+            <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#729AA1" />
+            <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#14081A" />
+            <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#14081A" />
+            <SolidColorBrush x:Key="SystemFillColorAttentionBrush" Color="#729AA1" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

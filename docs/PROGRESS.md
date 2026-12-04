@@ -1,0 +1,147 @@
+# LIMBOFILES — Development Progress
+
+Spec: *LIMBO Temporary File Vault & Creative Asset Viewer v1.0* (renamed LIMBOFILES).
+Each step is approved by the product owner before the next starts.
+
+| Step | Status | Date |
+|---|---|---|
+| Phase 1 — Core foundation (vault, SQLite, import copy/move, drag-drop, delete, recovery) | ✅ Approved | 2026-12-04 |
+| Phase 2 — Thumbnails, search, sort, grid/list, details preview, Preview window, Open | ✅ Approved | 2026-12-04 |
+| Architecture review for spec v1.0 | ✅ Approved | 2026-12-04 |
+| Step A — Rebrand + core additions | ✅ Approved | 2026-12-04 |
+| Step B — Archives (ZIP/7Z/RAR/TAR/GZ) + contents browser | ✅ Approved | 2026-12-04 |
+| Step C — Image + vector viewers, thumbnails, Settings (added by request) | ✅ Approved | 2026-12-04 |
+| Step D — 3D viewer (WebView2 + three.js) | ✅ Approved | 2026-12-04 |
+| Step E — Open With, Workspace, sessions, drag-out, tray | ✅ Approved | 2026-12-04 |
+| Step F — Save / Delete / Empty LIMBOFILES | ✅ Approved | 2026-12-04 |
+| **Step G** — Polish: light theme, multi-select, compare, settings, installer | 🔶 Built, awaiting approval | 2026-12-04 |
+
+## Step A — what was built
+
+- **Rename** to LIMBOFILES: window, exe (`LIMBOFILES.exe`), namespaces `LimboFiles.*`,
+  storage `%LOCALAPPDATA%\LIMBOFILES` with `Database\`, `Thumbnails\`, `Settings\`, `Logs\`.
+- **Official palette** as two-layer design tokens (`Brand.*` → `Limbo.*`) in `Themes/LimboTheme.xaml`.
+  One functional colour added for Delete/errors only (`Brand.Danger`).
+- **Schema v2** (automatic upgrade): `items.kind`, `items.pinned`, `items.source_path`; `entries` table
+  (renamed from `archive_entries`) with per-file SHA-256; SVG/EPS/AI moved to the new **Vectors** category.
+- **Read-only originals** in the vault.
+- **Folder import** as one item: structure kept, every file hashed, links skipped and reported,
+  drive roots and folders containing LIMBOFILES' own storage refused, Move = Recycle Bin after verification.
+- **Quick menu (Q)**: pinned + recent items, search, keyboard driven; Pin/Unpin (Ctrl+P).
+- Sidebar: "3D Models", "Vectors".
+
+## Step B — what was built
+
+- **SharpCompress 0.50.12** (MIT) reads ZIP, 7Z, RAR, TAR, GZ, TAR.GZ/TGZ, BZ2, XZ. ZIP/7Z/RAR use random access; TAR/GZ-style formats are read front to back; solid 7Z/RAR too.
+- **Indexing**: an archive's file list is read once (in the background after import) into the `entries` table — nothing is extracted. Schema v3 adds `items.index_state/index_error` and `entries.source_key`.
+- **Security** (`ArchiveEntrySanitizer` + `PathGuard`): Zip Slip / `..`, absolute/UNC/drive paths, `:` streams, reserved device names, trailing dots/spaces, control characters → entry **blocked** (listed with the reason, never written). Link entries blocked; LIMBOFILES never creates links. Password-protected entries blocked. Duplicate / case-colliding / file-vs-folder names get "(2)" suffixes.
+- **Archive bombs** (`ArchiveLimits`): entry count cap, compression-ratio check, real bytes counted against the declared size and a per-archive total, free-space check before and during extraction, confirmation above 2 GB.
+- **Damaged or disguised archives**: reported clearly ("Unreadable archive" badge + reason), e.g. a `.zip` that is really empty or another format.
+- **Extraction** of selected files/folders or everything into `Vault\{id}\extracted\` — structure preserved, read-only, download mark copied, written via `.limbopart` temp files (cleaned up after a crash), progress + Cancel.
+- **Preview images straight from an archive** (read into memory, max 128 MB) — no extraction needed.
+- **Remove extracted** (archive stays); deleting an archive item removes its extracted files too (the confirmation says so).
+- **Contents browser** for archives *and* folder items: breadcrumbs, up, folders first with sizes, search inside, multi-select, Extract selected / all, Preview, Open (real files only), status per file.
+- **Search finds files inside** folders and archives (main search and quick menu).
+
+## Step C — what was built
+
+- **Viewer window** (replaces the old Preview): mouse-wheel/+/− zoom around the cursor, drag to pan, Fit (0), Actual size (1), Fullscreen (F11), ←/→ previous/next through the visible list (main list or archive/folder contents), background checkerboard / dark / slate / light (B, remembered). Photos are decoded at screen size first and re-decoded sharper when zoomed in (capped at 64 MP).
+- **Animated GIF** playback (WpfAnimatedGif 2.0.2, Apache-2.0).
+- **SVG** (SharpVectors 1.8.6, BSD-3) after `SvgSanitizer`: DTD/XXE/entity bombs refused; scripts, foreignObject, event handlers, external `href`/`src`/CSS `url()`/`@import` removed; only `#id` and embedded `data:image/...` kept. Rendered as true vectors (sharp at every zoom). The caption says how many unsafe parts were removed.
+- **PDF and PDF-compatible Illustrator (.ai)** through the PDF engine built into Windows (`Windows.Data.Pdf`, app now targets Windows 10 SDK 19041); pages (PgUp/PgDn), re-rendered sharp at the zoom level. **EPS** shows an explanation + Open (Ghostscript is AGPL).
+- **Thumbnails** for SVG and PDF/AI (first page); **thumbnails inside the contents browser** for files on disk and for images/SVG inside ZIPs (read straight from the archive).
+- Details panel shows "vector, W × H" / "N pages" and a preview for SVG/PDF.
+- **Settings page** (sidebar → Settings), saved instantly to `Settings\settings.json` (atomic write, damaged file → defaults + `.bad` copy):
+  - Storage location with breakdown (items, extracted, thumbnails, database, logs, free) and *Show in Explorer*.
+  - Quick-menu key inside the app (capture box, validation against keys LIMBOFILES needs).
+  - **System-wide shortcut** (off by default, e.g. Ctrl+Shift+Space; must include Ctrl/Alt/Win): brings LIMBOFILES forward — also when minimised — with the quick menu open. Reports when Windows/another app already uses the combination.
+  - **Automatic cleanup** (off by default): remove items older than N days, never pinned ones; asks first (default) with a list; a "No" isn't repeated until restart; checks at startup and hourly; *Clean up now…*.
+  - Drag-and-drop default: copy or move (Shift does the other).
+  - View mode, sort order and viewer background are remembered.
+- Windows 11 controls (checkboxes, radio buttons, focus lines) now use the brand accent instead of the Windows accent colour.
+
+## Step D — what was built
+
+- **3D viewer window** hosting a local three.js 0.170.0 page (`src/LimboFiles.App/Viewer3D`) in WebView2. Formats: **GLB, glTF** (incl. Draco and Meshopt compression), **OBJ with MTL and textures**, **STL** (turned upright: Z-up), **FBX** (best effort). **BLEND** shows an explanation + Open.
+- Controls: left drag rotate, right drag pan, wheel zoom, Reset (R), Fit (F), Wireframe (W), Grid (G), Background (B: dark/deep/slate/light), Light presets (L: Studio/Neutral/Dramatic), Info panel (I), Fullscreen (F11), previous/next model (←/→), Open, Esc closes. Background and light are remembered.
+- Info panel: format, file size, dimensions, vertices, triangles, meshes, materials, textures, animations.
+- **Models inside folders and archives load with their textures without extracting** — relative paths (`../textures/x.png`) resolve inside the item, and textures referenced by an absolute path from the artist's PC are found by file name inside the item (`IModelFileSource`: single file / folder / archive).
+- **Security (two layers)**: the page's Content-Security-Policy only allows LIMBOFILES' own scripts (import map by hash) and model data from `model.limbofiles`; the host blocks every other request, navigation, pop-up, download and permission prompt, and disables devtools, context menu and browser shortcuts. Model paths go through the archive sanitizer + `PathGuard`, so the viewer can never read outside the item. Verified in the app: a glTF that tries to load data from the internet is refused.
+- Read-only: nothing is written back; wireframe only changes materials in memory.
+- WebView2 cache lives in `LIMBOFILES\Cache\WebView2`.
+- `THIRD_PARTY_NOTICES.md` lists every bundled library and licence.
+
+## Step E — what was built
+
+- **Working copies (Workspace)**: other apps never get a vault original. Open / Open with… / drag-out copy the file — or, for project files (.blend, .gltf, .obj, .fbx, .usd, .max, .c4d, …) inside a folder or archive, the **whole folder/archive** so linked textures and libraries keep their relative paths — to `LIMBOFILES\Workspace\Sessions\{id}` as normal editable files. Archive files open without extracting them into the vault. Schema v4: `sessions`, `session_files`, `app_preferences`.
+- **Open with…** dialog: the apps Windows lists for that file type (with icons; default first), *Browse for a program…*, *Other Windows apps…* (Windows' own dialog, incl. Store apps), "only this file" vs "whole folder/archive", and **Always use this app for .ext** (remembered). **Open** uses the remembered app or the Windows default.
+- **Sessions** page (sidebar): every working copy with its app and whether it is still running (when Windows reports a process), changes detected automatically while LIMBOFILES runs (file watcher, debounced) and on demand: changed / new / removed files.
+  - **Import changes…** adds changed and new files as **new items**; the original is never overwritten; imported files aren't offered again unless edited again.
+  - **Close session…** deletes the working copy — asks first, warns when the app is still running, and warns with a stronger confirmation when edits were never imported.
+  - Open again, Show in Explorer, Check for changes.
+  - Details panel shows "In use: N working copies"; deleting an item mentions its working copies (they are kept).
+  - Status bar: number of sessions and workspace size.
+- **Drag-out**: drag an item, a quick-menu entry or a file inside a folder/archive out of LIMBOFILES into Blender, Photoshop, Unreal, Explorer… — the other app receives a working copy (an unchanged earlier drag-out copy is reused). Dragging back onto LIMBOFILES is ignored.
+- **Tray & start-up** (Settings → Running in the background, both off by default): keep running in the notification area when the window is closed; start (hidden, in the tray) when signing in to Windows. Tray menu: Open, Quick menu, Exit. A second launch brings the running LIMBOFILES forward instead of showing a message.
+- Verified in the app with a stand-in editor: it received the workspace copy (never the vault path), its edit was detected ("1 changed"), "Fake Editor was closed" was shown, Import changes created a new item with the edit while the original stayed unchanged and read-only, closing the session removed only that working copy.
+
+## Step F — what was built
+
+- **Save to folder…** (details panel, Ctrl+S): copies the item to a folder you pick — folders with their whole structure (empty sub-folders too). Every file is written under a temporary name, read back and compared (SHA-256) with the source *and* with the hash recorded at import, then renamed. Existing files are **never overwritten** ("name (2).ext"). A damaged stored copy is refused instead of saved. Saved files are normal (not read-only) and keep Windows' download mark.
+  - After a complete, verified save LIMBOFILES asks whether to also remove its own copy (default: keep). Saving never removes anything by itself.
+  - The details panel shows **Saved to** (path and time); the picker reopens in the last folder used.
+- **Save selected…** inside the contents browser (Ctrl+S there): saves the selected files/folders of a folder or archive with their sub-structure — archives are unpacked only into LIMBOFILES' staging folder for the copy, not into the vault.
+- **Save changes to folder…** on the Sessions page: saves a working copy's changed and new files. Saved edits count as kept, so they no longer block closing/deleting — until they change again.
+- **Delete** now shows exactly what goes: the item, everything extracted from it, and its working copies **without changes** whose app isn't running. Working copies with edits that were never imported or saved, or still open in an app, are **kept** and named in the dialog. Everything is checked again right before deleting, so edits made while the dialog was open are never lost.
+- **Empty LIMBOFILES** (Settings → Storage location): a dialog with the totals (items, extracted data, working copies, space freed) and what is kept and why; **Keep pinned items** (on by default); the button only works after ticking "I understand … can't be recovered". Working copies with unsaved edits or an open app are never touched. Files outside LIMBOFILES are never touched.
+- Settings → storage now lists working copies and their size.
+- Verified in the app (scratch vault): save with a name clash (existing file untouched, copy "poster (2).png" byte-identical), save + remove, Save selected of a folder inside a ZIP (no extraction into the vault, staging cleaned), Empty with a pinned item kept, normal Delete.
+## Step G — what was built
+
+- **Light theme** (Settings → Appearance: Dark / Light / Match Windows). The colours moved into two token files, `Themes/Tokens.Dark.xaml` and `Themes/Tokens.Light.xaml` — same keys, same official palette with the roles flipped (dark brand colours become text/accents, Mint tints become surfaces). A theme change applies after **Restart now** (the app restarts itself); thumbnails are re-made once for the new tile colour. Dark stays the default.
+- **Multi-select** in the item grid/list: Ctrl+click, Shift+click, Ctrl+A. The details panel then shows the selection (count, size, types) with **Save all to folder…** (one folder, every file verified, name clashes get "(2)"; afterwards you may remove the saved ones), **Delete selected** (lists the items and protects working copies as in step F) and **Compare side by side**.
+- **Image compare** (select exactly two images): both images side by side with one shared zoom and pan, Fit / 1:1 / Swap / background (checkerboard, dark, light), **Match size** (on: different resolutions shown at the same size; off: same pixel scale), keys 0, 1, S, B, M, +/−, Esc.
+- **Settings → Saving**: the folder "Save to folder…" starts in (follows your last save, can be changed). Shortcut list mentions Ctrl+S.
+- **App icon**: placeholder brand mark (Mint "L" on Dark Plum) in `src/LimboFiles.App/Assets/LIMBOFILES.ico` — replace the file with final artwork, no code change needed.
+- **Installer** (`installer/`): `build-installer.ps1` publishes a self-contained 64-bit package (`LIMBOFILES-Setup` folder + zip, ~80 MB zipped; `-FrameworkDependent` for a small one that needs the .NET 10 Desktop Runtime). In the package, **Install LIMBOFILES.cmd** installs per user without admin rights to `%LOCALAPPDATA%\Programs\LIMBOFILES`, adds a Start menu shortcut (optional desktop one) and a Settings → Apps entry. Uninstall removes program, shortcuts, the start-with-Windows entry and the Apps entry, and **keeps your stored files** unless you pass `-RemoveData` and type DELETE. Installing refuses to run while LIMBOFILES is open and never overwrites a folder that holds other files.
+- Verified: light and dark screens, theme switch + restart, two-image compare, multi-select panel, package build, install → run → refused re-install while running → uninstall into a scratch folder (no Start menu or registry changes made on this PC).
+## After step G — favourite apps and "Open in" (your request)
+
+- **Open in …**: the Open button names the app it will use — LIMBOFILES' own default for that file type if you set one, otherwise Windows' default. Your Windows defaults are never changed.
+- **Favourite apps** ("OPEN IN" row in the details panel and in the archive/folder browser): one click opens a working copy in that app; **Ctrl+1…9** open in favourite 1…9. The button of the app that is the default for the selected file is outlined.
+- **Arrow menu next to Open**: your favourites, *Other app for .ext…* (the Open with window), *Default app for .ext in LIMBOFILES* (pick a favourite or go back to Windows' default), *Add a favourite app…*, *Manage favourite apps…*.
+- **Settings → Favourite apps** (top of Settings): add (browse for the program), reorder with the arrows, remove, and type the file types each app opens by default ("Default for: .ai, .eps, .svg" — a type moves over if another app had it).
+- **Open with window**: new tick box "Add this app to my favourite apps".
+- Schema v5 (automatic upgrade): `favourite_apps` table. Version 0.1.2.
+- Drag-out now uses the Windows shell's own file object (same as File Explorer) and the log records what the other app accepted.
+- Verified on a test vault with the stand-in editor: add favourite, set default via the menu and via Settings, one-click open, favourites still there after a restart, buttons switch off with several items selected.
+## After step G — suggested apps (your request)
+
+- **Suggested for .ext** row under "OPEN IN": the apps Windows itself recommends for the selected file type (the top of Windows' own "Open with" list, without the generic programs Windows lists for every file, and without Windows' "Pick an application" window). One click opens a working copy; the **star** makes it a favourite. Suggestions also appear in the arrow menu and can be chosen there as the LIMBOFILES default for that type.
+- **Blender for 3D files**: for .fbx, .obj, .glb, .gltf, .stl and .ply LIMBOFILES suggests your newest Blender (found via Windows and the Blender Foundation folder) and starts it with a small import script — Blender can't *open* those formats, it *imports* them into a new, empty scene. This also applies when Blender is a favourite or the default app. Tested headless with Blender 3.6, 4.5 and 5.2 (5.x uses its new built-in FBX importer; the old one crashes on FBX files with lights).
+- Not suggested: Unreal and Unity (they only open projects — drag files into their Content Browser instead), ZBrush and Marmoset (opening a file from outside isn't verified).
+- Details panel preview is a little lower (160 px) so the file info stays visible above the extra buttons. Version 0.1.3.
+## Changes to previously approved behaviour
+
+| What | Before | Now | Approved |
+|---|---|---|---|
+| Dropping/importing a folder | Refused | Imported as one folder item | Architecture review |
+| Stored originals | Writable | Read-only | Architecture review |
+| Storage folder | `%LOCALAPPDATA%\LIMBO` | `%LOCALAPPDATA%\LIMBOFILES` (new layout) | Architecture review |
+| Accent colour | Violet `#9D8CFF` | Official palette (Steel Blue / Mint) | Spec v1.0 |
+| Enter / double-click on an archive or folder | Preview (images only) | Opens the contents browser | Step B |
+| Preview window | Images only, fit-to-window | Full viewer (zoom/pan/prev-next/fullscreen) for images, GIF, SVG, PDF/AI | Step C |
+| Open (default app) | Handed the read-only vault original to the app | Hands a working copy (session); also works for files inside archives without extracting | Architecture review (step E) |
+| A second LIMBOFILES launch | Showed "already running" | Brings the running one to the front | Step E |
+| Delete | Kept every working copy of the item | Also removes its working copies that have no changes and aren't open in an app; edited/open ones are kept and listed | Spec v1.0 §10 (step F) |
+| Ctrl+S | Free (could be chosen as quick-menu key) | Save to folder | Step F |
+| Item list selection | One item at a time | Several (Ctrl/Shift+click, Ctrl+A); Delete key and Ctrl+S act on all selected | Step G |
+| Open button | "Open" (Windows default or remembered app) | "Open in <app>" with an arrow menu; LIMBOFILES-only default per file type | Your request (after step G) |
+| Open with… button | Separate button in the details panel | In the arrow menu as "Other app for .ext…" (still a button in the archive toolbar) | Your request (after step G) |
+| Ctrl+1…9 | Free | Open in favourite app 1…9 (can't be the quick-menu key) | Your request (after step G) |
+| Global quick-menu shortcut | Planned for step E | Available now in Settings (off by default); tray icon still step E | Your request |
+| Drag-out from the quick menu | Planned for step A | Moved to step E (needs Workspace copies so originals are never handed out) | — reported |
+
+## Tests
+
+`dotnet test tests/LimboFiles.Tests` — 227 tests (Core, favourite apps and default file types, app suggestions and a real headless Blender import, save/verified export, theme token parity, session-aware delete and Empty, archives incl. malicious/corrupt samples, SVG sanitising, PDF rendering, 3D model file resolution and request policy, workspace sessions and change detection, app associations, image decoding, shortcuts, settings, cleanup, and a UI smoke test that loads every window).

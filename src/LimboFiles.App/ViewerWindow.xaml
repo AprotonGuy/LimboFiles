@@ -1,0 +1,95 @@
+<Window x:Class="LimboFiles.App.ViewerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="1200" Height="820" MinWidth="560" MinHeight="380"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="True"
+        Background="{StaticResource Limbo.Bg}" Foreground="{StaticResource Limbo.Text}"
+        FontFamily="{StaticResource Limbo.Font}" FontSize="13"
+        PreviewKeyDown="OnKeyDown">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Viewport: zoom with the mouse wheel, drag to pan, double-click toggles fit / 100% -->
+        <Border x:Name="Viewport" ClipToBounds="True" Cursor="SizeAll"
+                MouseWheel="OnMouseWheel" MouseLeftButtonDown="OnMouseDown" MouseMove="OnMouseMove"
+                MouseLeftButtonUp="OnMouseUp" SizeChanged="OnViewportSizeChanged">
+            <Canvas>
+                <Image x:Name="ContentImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"
+                       AutomationProperties.Name="Preview" />
+            </Canvas>
+        </Border>
+
+        <TextBlock x:Name="StatusText" Text="Loading…" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Foreground="{StaticResource Limbo.TextDim}" IsHitTestVisible="False" />
+
+        <Border x:Name="MessagePanel" Visibility="Collapsed" MaxWidth="520" Padding="28" CornerRadius="14"
+                HorizontalAlignment="Center" VerticalAlignment="Center" BorderThickness="1"
+                Background="{StaticResource Limbo.Card}" BorderBrush="{StaticResource Limbo.Border}">
+            <StackPanel>
+                <TextBlock x:Name="MessageGlyph" Text="&#xE7BA;" Style="{StaticResource Limbo.Icon}" FontSize="36"
+                           HorizontalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}" />
+                <TextBlock x:Name="MessageText" TextWrapping="Wrap" TextAlignment="Center" Margin="0,14,0,0" />
+                <Button x:Name="OpenButton" Style="{StaticResource Limbo.Button}" Margin="0,18,0,0" HorizontalAlignment="Center"
+                        Click="OnOpenExternally" AutomationProperties.Name="Open with default app">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8A7;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                        <TextBlock Text="Open with default app" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <!-- Toolbar -->
+        <Border x:Name="Toolbar" Grid.Row="1" Background="{StaticResource Limbo.Sidebar}" BorderBrush="{StaticResource Limbo.Border}"
+                BorderThickness="0,1,0,0" Padding="12,7">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnPrevious" AutomationProperties.Name="Previous" ToolTip="Previous (←)">
+                        <TextBlock Text="&#xE76B;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                    </Button>
+                    <TextBlock x:Name="CounterText" Margin="8,0" VerticalAlignment="Center" MinWidth="44" TextAlignment="Center"
+                               Foreground="{StaticResource Limbo.TextDim}" />
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnNext" AutomationProperties.Name="Next" ToolTip="Next (→)">
+                        <TextBlock Text="&#xE76C;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="PagePanel" Orientation="Horizontal" Margin="0,0,14,0" Visibility="Collapsed">
+                        <Button Style="{StaticResource Limbo.SmallButton}" Click="OnPreviousPage" AutomationProperties.Name="Previous page" ToolTip="Previous page (Page Up)">
+                            <TextBlock Text="&#xE70E;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                        </Button>
+                        <TextBlock x:Name="PageText" Margin="8,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}" />
+                        <Button Style="{StaticResource Limbo.SmallButton}" Click="OnNextPage" AutomationProperties.Name="Next page" ToolTip="Next page (Page Down)">
+                            <TextBlock Text="&#xE70D;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                        </Button>
+                    </StackPanel>
+                    <TextBlock x:Name="ZoomText" Width="52" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0"
+                               Foreground="{StaticResource Limbo.TextDim}" />
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnZoomOut" Margin="0,0,4,0" AutomationProperties.Name="Zoom out" ToolTip="Zoom out (−)">
+                        <TextBlock Text="&#xE71F;" Style="{StaticResource Limbo.Icon}" FontSize="12" />
+                    </Button>
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnZoomIn" Margin="0,0,4,0" AutomationProperties.Name="Zoom in" ToolTip="Zoom in (+)">
+                        <TextBlock Text="&#xE8A3;" Style="{StaticResource Limbo.Icon}" FontSize="12" />
+                    </Button>
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnFit" Margin="0,0,4,0" Content="Fit" AutomationProperties.Name="Fit to screen" ToolTip="Fit to screen (0)" />
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnActualSize" Margin="0,0,4,0" Content="1:1" AutomationProperties.Name="Actual size" ToolTip="Actual size (1)" />
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnCycleBackground" Margin="0,0,4,0" AutomationProperties.Name="Background" ToolTip="Background: checkerboard / dark / slate / light (B)">
+                        <TextBlock Text="&#xE790;" Style="{StaticResource Limbo.Icon}" FontSize="12" />
+                    </Button>
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnToggleFullscreen" AutomationProperties.Name="Fullscreen" ToolTip="Fullscreen (F11)">
+                        <TextBlock Text="&#xE740;" Style="{StaticResource Limbo.Icon}" FontSize="12" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel VerticalAlignment="Center" Margin="12,0">
+                    <TextBlock x:Name="NameText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="CaptionText" FontSize="11" Foreground="{StaticResource Limbo.TextFaint}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>
