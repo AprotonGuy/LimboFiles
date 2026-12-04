@@ -61,6 +61,11 @@ public sealed class ArchiveService
     /// <summary>Entries of a folder or archive item; archives are read once and cached in the database.</summary>
     public IReadOnlyList<ItemEntry> GetEntries(VaultItem item, CancellationToken ct = default)
     {
+        // A linked folder (e.g. Downloads) is read live from disk — nothing is stored.
+        if (item.Kind == ItemKind.Linked) return Linked.LinkedFolder.Enumerate(item.SourcePath!, ct);
+        // An archive shown from a folder is never read in place: the app takes a copy into LIMBOFILES first.
+        if (item.Kind == ItemKind.LinkedFile)
+            throw new ArchiveException("This archive is shown from a folder on your PC. Open it from the library so LIMBOFILES can take a copy first.");
         if (!item.IsArchive || item.IndexState == IndexState.Indexed) return _items.GetEntries(item.Id);
         if (item.IndexState == IndexState.Failed) throw new ArchiveException(item.IndexError ?? "This archive couldn't be read.");
         return Index(item, ct);
@@ -452,6 +457,11 @@ public sealed class ArchiveService
     public string? GetEntryFilePath(VaultItem item, ItemEntry entry)
     {
         if (entry.IsBlocked || entry.IsDirectory) return null;
+        if (item.Kind == ItemKind.Linked)
+        {
+            var real = Linked.LinkedFolder.FullPath(item.SourcePath!, entry.Path);
+            return File.Exists(real) ? real : null;
+        }
         if (item.Kind == ItemKind.Folder)
         {
             var path = PathGuard.EnsureInside(_paths.VaultDir,

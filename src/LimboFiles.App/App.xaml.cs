@@ -48,13 +48,25 @@ public partial class App : Application
 
         base.OnStartup(e);
 
-        var paths = VaultPaths.Default();
+        // The storage location to open: the active one from the list (Settings → Storage locations).
+        var locations = Core.Locations.LocationRegistry.Default();
+        Core.Locations.StorageLocation location;
+        string? locationNotice = null;
+        try
+        {
+            (location, locationNotice) = locations.ResolveStartup();
+        }
+        catch
+        {
+            location = new Core.Locations.StorageLocation("main", "Main", locations.DefaultRoot);
+        }
+        var paths = new VaultPaths(location.Path);
         LimboVault vault;
         try
         {
             paths.EnsureCreated();
             _log = new FileLog(paths.LogsDir);
-            _log.Info($"LIMBOFILES {typeof(App).Assembly.GetName().Version} starting. Vault: {paths.Root}");
+            _log.Info($"LIMBOFILES {typeof(App).Assembly.GetName().Version} starting. Location “{location.Name}”: {paths.Root}");
             vault = LimboVault.Open(paths, _log, new VaultOptions { RemoveSource = RecycleBin.Send });
         }
         catch (Exception ex)
@@ -79,6 +91,7 @@ public partial class App : Application
         ThemeManager.PrepareThumbnailCache(paths, _log);
 
         _viewModel = new MainViewModel(vault, new WpfDialogs(), _log);
+        _viewModel.AttachLocations(locations, location.Id, locationNotice);
         var window = new MainWindow { DataContext = _viewModel };
         MainWindow = window;
 

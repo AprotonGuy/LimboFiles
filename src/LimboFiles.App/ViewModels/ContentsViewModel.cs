@@ -27,10 +27,25 @@ public sealed partial class ContentsViewModel : ObservableObject
         _main = main;
         _vault = vault;
         Owner = owner;
+        _isListView = main.Settings.ContentsListView;
     }
+
+    /// <summary>Tiles (large previews of photos inside the zip/folder) or list rows; remembered for next time.</summary>
+    [ObservableProperty] private bool _isListView;
+
+    partial void OnIsListViewChanged(bool value) => _main.UpdateSettings(s => s with { ContentsListView = value });
 
     public ItemViewModel Owner { get; }
     public bool IsArchive => Owner.Item.IsArchive;
+
+    /// <summary>A folder on the PC shown directly (e.g. Downloads): real files, nothing copied.</summary>
+    public bool IsLinked => Owner.Item.Kind == ItemKind.Linked;
+
+    public bool IsStored => !IsLinked;
+
+    /// <summary>Where a linked folder is, shown under its name.</summary>
+    public string? LinkedPath => IsLinked ? Owner.Item.SourcePath : null;
+
     public string KindLabel => IsArchive ? "archive" : "folder";
 
     public ObservableCollection<EntryViewModel> Entries { get; } = [];
@@ -147,6 +162,8 @@ public sealed partial class ContentsViewModel : ObservableObject
     {
         _ = LoadEntryPreviewAsync(value);
         _main.RefreshOpenTarget();
+        DeleteSelectedCommand.NotifyCanExecuteChanged();
+        CopyIntoLimboFilesCommand.NotifyCanExecuteChanged();
     }
 
     internal void SetSelection(IReadOnlyList<EntryViewModel> selection)
@@ -154,6 +171,8 @@ public sealed partial class ContentsViewModel : ObservableObject
         SelectedEntries = selection;
         ExtractSelectedCommand.NotifyCanExecuteChanged();
         SaveSelectedCommand.NotifyCanExecuteChanged();
+        DeleteSelectedCommand.NotifyCanExecuteChanged();
+        CopyIntoLimboFilesCommand.NotifyCanExecuteChanged();
     }
 
     private void Show()
@@ -230,6 +249,12 @@ public sealed partial class ContentsViewModel : ObservableObject
             Filter = "";
             CurrentFolder = entry.Path;
         }
+        else if (LinkedPath is { } root && !entry.IsBlocked
+                 && FileCategorizer.Categorize(FileCategorizer.NormalizeExtension(entry.Name)) == FileCategory.Archive)
+        {
+            // A zip in e.g. Downloads: open it inside LIMBOFILES (takes a copy of just that zip first).
+            _ = _main.OpenLinkedArchiveAsync(Core.Linked.LinkedFolder.FullPath(root, entry.Path));
+        }
         else if (entry.CanPreview)
         {
             PreviewEntry();
@@ -262,8 +287,9 @@ public sealed partial class ContentsViewModel : ObservableObject
             var modelEntries = Entries.Where(e => e.CanPreview && e.IsModel).ToList();
             var all = _all;
             var models = modelEntries.Select(e => new ModelItem(e.Name, e.Extension, e.Entry.SizeBytes,
-                () => item.Kind == ItemKind.Folder
-                    ? new LimboFiles.Core.Models3D.FolderModelSource(_vault.Paths.OriginalFile(item.Id, item.OriginalName), e.Path)
+                () => item.Kind is ItemKind.Folder or ItemKind.Linked
+                    ? new LimboFiles.Core.Models3D.FolderModelSource(
+                        item.Kind == ItemKind.Linked ? item.SourcePath! : _vault.Paths.OriginalFile(item.Id, item.OriginalName), e.Path)
                     : new LimboFiles.Core.Models3D.ArchiveModelSource(item, all, e.Entry, _vault.Archives),
                 () => _ = _main.OpenWithAsync(item, e.Path, useDefault: true))).ToList();
             _main.ShowModelViewer(models, modelEntries.IndexOf(selected));
@@ -295,7 +321,7 @@ public sealed partial class ContentsViewModel : ObservableObject
         try
         {
             return await Task.Run(() => PreviewRenderer.Render(entry.Extension, path,
-                fromZip ? () => _vault.Archives.ReadEntryBytes(item, entry.Entry) : null, 96));
+                fromZip ? () => _vault.Archives.ReadEntryBytes(item, entry.Entry) : null, 240)); // sharp enough for tiles
         }
         finally
         {
@@ -332,7 +358,34 @@ public sealed partial class ContentsViewModel : ObservableObject
     private Task SaveSelected() =>
         _main.SaveAsync(Owner, SelectedEntries.Where(e => !e.IsBlocked).Select(e => e.Path).ToList());
 
-    private bool CanSaveSelected() => ErrorText is null && SelectedEntries.Any(e => !e.IsBlocked);
+    private bool CanSaveSelected() => !IsLinked && ErrorText is null && SelectedEntries.Any(e => !e.IsBlocked);
+
+    // ===================== Linked folder (e.g. Downloads) =====================
+
+    /// <summary>Fetch inside a linked folder: reads the folder again from disk (new, changed and removed files).</summary>
+    [RelayCommand]
+    internal async Task RefreshAsync()
+    {
+        var folder = CurrentFolder;
+        await LoadAsync();
+        if (folder.Length > 0 && _all.Any(e => e.IsDirectory && e.Path == folder)) CurrentFolder = folder;
+    }
+
+    private IReadOnlyList<EntryViewModel> ActionEntries =>
+        SelectedEntries.Count > 0 ? SelectedEntries : SelectedEntry is { } one ? [one] : [];
+
+    /// <summary>Delete in a linked folder: the real files go to the Recycle Bin (asks first).</summary>
+    [RelayCommand(CanExecute = nameof(CanActOnLinked))]
+    internal Task DeleteSelected() => _main.DeleteLinkedEntriesAsync(this, ActionEntries);
+
+    /// <summary>Keeps a copy of the selected files/folders in LIMBOFILES (the originals stay in the folder).</summary>
+    [RelayCommand(CanExecute = nameof(CanActOnLinked))]
+    private Task CopyIntoLimboFiles() => _main.CopyLinkedIntoVaultAsync(this, ActionEntries);
+
+    [RelayCommand]
+    private void ShowInExplorer() => _main.ShowLinkedInExplorer(this, SelectedEntry);
+
+    private bool CanActOnLinked() => IsLinked && ErrorText is null && ActionEntries.Count > 0;
 
     [RelayCommand(CanExecute = nameof(HasExtracted))]
     private Task ClearExtracted() => _main.ClearExtractedAsync(this);

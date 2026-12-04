@@ -25,7 +25,6 @@ Honest list of what does not work (yet). Updated each step.
 | 24 | Viewer | Password-protected PDFs aren't supported. Animated WebP/APNG show the first frame only. | Later |
 | 26 | Viewer | Viewer keyboard shortcuts were tested via buttons; keys themselves need a manual check (automation can't safely type into other windows). | Manual test |
 | 27 | Cleanup | Age is measured from the import date (not from when you last used an item). | — |
-| 28 | Settings | The storage folder can be viewed but not moved yet. | Later step |
 | 29 | 3D | **FBX is untested with a real file** (none available to generate); three.js' FBX loader handles modern binary FBX best, old/ASCII FBX often fails. | Test with your own FBX |
 | 30 | 3D | Models inside archives are read into memory up to 128 MB per file (same limit as previews); larger ones must be extracted first. | Later |
 | 31 | 3D | A single model file imported on its own can't see its textures/.mtl (they're separate items). Import the folder or archive instead. | By design (step E Workspace may help) |
@@ -53,6 +52,11 @@ Honest list of what does not work (yet). Updated each step.
 | 54 | Suggestions | Only apps that register with Windows for a file type are suggested, plus Blender for 3D. Programs that only import inside a project (Unreal, Unity) or aren't verified (ZBrush, Marmoset) aren't suggested — use Open with… or drag-out. | Later (on request) |
 | 55 | Blender | The Blender import was tested headless; opening Blender with a window from LIMBOFILES needs your check. Older Blender versions (e.g. 4.3) can fail on FBX files made by newer tools — LIMBOFILES always picks your newest Blender. | Your test |
 | 56 | Suggestions | The list is read once per file type per session; an app installed while LIMBOFILES runs appears after a restart. | — |
+| 57 | Locations | Switching locations restarts LIMBOFILES. Items aren't moved between locations (use Save to folder + import, or Fetch). Network folders can't be storage locations. | By design |
+| 61 | Folders | A folder shown via Fetch is read when you open it or press Fetch — it doesn't update by itself while open. Very large trees are capped at 50,000 entries. | — |
+| 62 | Folders | Files in such a folder are opened as the real files (like Explorer), so there are no Sessions/change tracking for them; use "Keep a copy" to store one in LIMBOFILES. Save to folder isn't offered there (use Explorer). | By design |
+| 63 | Folders | Delete inside a shown folder was tested in code only — the in-app test didn't delete any of your files. Network folders have no Recycle Bin (the dialog warns). | Your test |
+| 64 | Library | Only the top level of a shown folder goes into the library categories; files inside its sub-folders are reached by opening the folder tile (and searching inside it). The library re-reads folders on Fetch / when LIMBOFILES comes to the front, not while you look at it. Pin is not available for these files. | — |
 | 13 | Dev | Repo on a network share: builds go to `%USERPROFILE%\LIMBOFILES-dev-build`, git needs `safe.directory`. | — |
 
 ## Fixed
@@ -79,3 +83,4 @@ Honest list of what does not work (yet). Updated each step.
 | Theme | Transparent images got dark thumbnail boxes in the light theme | After step G |
 | Favourites | Favourite buttons were missing after a restart (caught in testing, never released) | After step G |
 | Open with | Windows' "Pick an application" window was shown as the default app for types without a default (e.g. .fbx) | After step G |
+| Storage | Choosing a folder in Downloads for New location gave no way to just show it; it now asks "show with Fetch" or "use as storage" | v0.2.2 |

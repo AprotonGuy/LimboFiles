@@ -37,14 +37,23 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
     public DateTime ImportedAtUtc => Item.ImportedAtUtc;
     public string Glyph => Glyphs.For(Item);
     public string TypeLabel => Glyphs.Label(Item);
-    public bool IsFolder => Item.Kind == ItemKind.Folder;
+    public bool IsFolder => Item.Kind is ItemKind.Folder or ItemKind.Linked;
     public bool IsPinned => Item.IsPinned;
+
+    /// <summary>Shown from a folder on the PC (e.g. Downloads) where it is — not stored in LIMBOFILES.</summary>
+    public bool IsLinked => Item.IsLinked;
+
+    public bool IsStored => !IsLinked;
+
+    /// <summary>"Downloads" for a file shown from C:\…\Downloads.</summary>
+    public string? LinkedFolderName => IsLinked && Item.SourcePath is { } path ? Path.GetFileName(Path.GetDirectoryName(path)) : null;
+
     public string ExtensionLabel => IsFolder ? "FOLDER" : Item.Extension.Length == 0 ? "FILE" : Item.Extension.ToUpperInvariant();
     public string SizeText => SizeFormatter.Format(Item.SizeBytes);
     public string ImportedText => Item.ImportedAtUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm");
     public string ImportedShortText => Item.ImportedAtUtc.ToLocalTime().ToString("d MMM");
-    public string TileSubtitle => $"{SizeText} · {ImportedShortText}";
-    public string QuickSubtitle => $"{TypeLabel} · {SizeText} · {ImportedShortText}";
+    public string TileSubtitle => LinkedFolderName is { } folder ? $"{SizeText} · {folder}" : $"{SizeText} · {ImportedShortText}";
+    public string QuickSubtitle => LinkedFolderName is { } folder ? $"{TypeLabel} · {SizeText} · in {folder}" : $"{TypeLabel} · {SizeText} · {ImportedShortText}";
     public bool IsAvailable => Item.State == ItemState.Ready;
 
     /// <summary>Anything stored can be opened: other apps always get a working copy, never the original.</summary>
@@ -109,6 +118,12 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
             if (Item.ExtractedBytes > 0) rows.Add(new("Extracted", SizeFormatter.Format(Item.ExtractedBytes) + " (inside LIMBOFILES)"));
             if (Item.IndexState == IndexState.Failed && Item.IndexError is { } error) rows.Add(new("Problem", error));
             if (SessionCount > 0) rows.Add(new("In use", $"{SessionCount} working cop{(SessionCount == 1 ? "y" : "ies")} — see Sessions"));
+            if (IsLinked && Item.SourcePath is { } real)
+            {
+                rows.Add(new("Where", $"{real}  (shown directly — not copied into LIMBOFILES)", real));
+                rows.Add(new("Modified", ImportedText));
+                return rows;
+            }
             rows.Add(new("Imported", ImportedText));
             if (Item.LastSavedTo is { } saved)
                 rows.Add(new("Saved to", $"{saved} ({Item.LastSavedAtUtc?.ToLocalTime():d MMM yyyy, HH:mm})", saved));

@@ -7,6 +7,8 @@ using CommunityToolkit.Mvvm.Input;
 using LimboFiles.App.Services;
 using LimboFiles.Core;
 using LimboFiles.Core.Archives;
+using LimboFiles.Core.Linked;
+using LimboFiles.Core.Locations;
 using LimboFiles.Core.Logging;
 using LimboFiles.Core.Model;
 using LimboFiles.Core.Services;
@@ -154,8 +156,17 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public string ItemCountText => $"{Items.Count} item{(Items.Count == 1 ? "" : "s")}";
+    public string ItemCountText
+    {
+        get
+        {
+            var stored = Items.Count(i => i.IsStored);
+            var linked = Items.Count - stored;
+            return $"{stored:N0} item{(stored == 1 ? "" : "s")}" + (linked > 0 ? $" · {linked:N0} in folders" : "");
+        }
+    }
 
+    /// <summary>Only what LIMBOFILES stores itself (files shown from e.g. Downloads take no extra space).</summary>
     public string UsedText => $"{SizeFormatter.Format(Items.Sum(i => i.Item.TotalStoredBytes))} used";
 
     public string FreeText
@@ -329,6 +340,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _ = LoadDetailsAsync(value);
         RefreshOpenTarget();
+        KeepCopySelectedCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(DeleteSelectedLabel));
     }
 
     partial void OnContentsChanged(ContentsViewModel? value) => RefreshOpenTarget();
@@ -356,7 +369,14 @@ public sealed partial class MainViewModel : ObservableObject
         DetailImage = item?.Thumbnail;
         if (item is not null && (item.IsFolder || item.Item is { IsArchive: true, IndexState: IndexState.Indexed }))
         {
-            var stats = await Task.Run(() => _vault.Items.GetEntryStats(item.Id));
+            // A folder shown from e.g. Downloads is counted live; stored folders and archives come from the database.
+            var stats = item.Item.Kind == ItemKind.Linked
+                ? await Task.Run(() =>
+                {
+                    var entries = LinkedFolder.Enumerate(item.Item.SourcePath!);
+                    return new EntryStats(entries.Count(e => !e.IsDirectory), entries.Count(e => e.IsDirectory));
+                })
+                : await Task.Run(() => _vault.Items.GetEntryStats(item.Id));
             if (version != _detailsVersion) return;
             item.ContentsSummary = $"{stats.Files:N0} file{(stats.Files == 1 ? "" : "s")}" +
                                    (stats.Folders > 0 ? $" in {stats.Folders:N0} folder{(stats.Folders == 1 ? "" : "s")}" : "");
@@ -367,7 +387,7 @@ public sealed partial class MainViewModel : ObservableObject
         string path;
         try
         {
-            path = _vault.Paths.OriginalFile(item.Id, item.Name);
+            path = FilePathOf(item.Item);
         }
         catch
         {
@@ -395,16 +415,20 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (!visible.Contains(selected)) visible.Insert(0, selected);
             var models = visible.Select(i => new ModelItem(i.Name, i.Item.Extension, i.SizeBytes,
-                () => new LimboFiles.Core.Models3D.SingleFileModelSource(_vault.Paths.OriginalFile(i.Id, i.Name)),
+                () => new LimboFiles.Core.Models3D.SingleFileModelSource(FilePathOf(i.Item)),
                 () => _ = OpenWithAsync(i.Item, null, useDefault: true))).ToList();
             ShowModelViewer(models, visible.IndexOf(selected));
             return;
         }
         if (!visible.Contains(selected)) visible.Insert(0, selected);
         var sources = visible.Select(i => new ViewerSource(i.Name, $"{i.TypeLabel} · {i.SizeText}", i.Item.Extension,
-            () => _vault.Paths.OriginalFile(i.Id, i.Name), () => null)).ToList();
+            () => FilePathOf(i.Item), () => null)).ToList();
         ShowViewer(sources, visible.IndexOf(selected));
     }
+
+    /// <summary>The real file behind an item: the stored original, or — for a file shown from e.g. Downloads — the file itself.</summary>
+    private string FilePathOf(VaultItem item) =>
+        item.Kind == ItemKind.LinkedFile ? item.SourcePath! : _vault.Paths.OriginalFile(item.Id, item.OriginalName);
 
     /// <summary>Opens the 3D viewer with the remembered look; WebView2 keeps its cache inside LIMBOFILES' own folder.</summary>
     internal void ShowModelViewer(IReadOnlyList<ModelItem> models, int index) =>
@@ -451,7 +475,9 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (ResolveVaultPath(path) is not { } target)
         {
-            _dialogs.ShowError("Can't open", $"\"{name}\" isn't a file LIMBOFILES knows.");
+            // Not stored in LIMBOFILES (e.g. a file shown from Downloads): open the real file with its usual app.
+            if (File.Exists(path) && ShellLauncher.Open(path) is null) return;
+            _dialogs.ShowError("Can't open", $"\"{name}\" couldn't be opened.");
             return;
         }
         _ = OpenWithAsync(target.Item, target.EntryPath, useDefault: true);
@@ -570,7 +596,7 @@ public sealed partial class MainViewModel : ObservableObject
     internal async Task OpenWithAsync(VaultItem item, string? entryPath, bool useDefault, InstalledApp? forcedApp = null)
     {
         var fileName = entryPath is null ? item.OriginalName : entryPath[(entryPath.LastIndexOf('/') + 1)..];
-        var extension = item.Kind == ItemKind.Folder && entryPath is null ? "" : FileCategorizer.NormalizeExtension(fileName);
+        var extension = item.Kind is ItemKind.Folder or ItemKind.Linked && entryPath is null ? "" : FileCategorizer.NormalizeExtension(fileName);
         var defaultScope = WorkspaceService.DefaultScope(item, entryPath);
         var preference = extension.Length > 0 ? _vault.Sessions.GetPreference(extension) : null;
         if (preference is not null && !File.Exists(preference.AppPath)) preference = null;
@@ -602,10 +628,33 @@ public sealed partial class MainViewModel : ObservableObject
             if (choice.Remember || choice.AddToFavourites) LoadFavourites();
         }
 
-        var session = await CreateSessionAsync(item, entryPath, choice.Scope, SessionKind.OpenWith);
-        if (session is null) return;
-        var main = _vault.Workspace.MainFilePath(session);
-        var target = Directory.Exists(main) ? main : main; // folders open in Explorer
+        // Files in a linked folder (e.g. Downloads) are the user's own files: the app gets the real file, like from
+        // Explorer. Everything stored in LIMBOFILES is opened through a working copy instead.
+        WorkspaceSession? session = null;
+        string target;
+        if (item.IsLinked)
+        {
+            try
+            {
+                target = entryPath is null ? item.SourcePath! : LinkedFolder.FullPath(item.SourcePath!, entryPath);
+            }
+            catch (Exception ex)
+            {
+                _dialogs.ShowError("Can't open", ex.Message);
+                return;
+            }
+            if (!File.Exists(target) && !Directory.Exists(target))
+            {
+                _dialogs.ShowError("Can't open", $"“{fileName}” isn't in the folder any more. Press Fetch to read the folder again.");
+                return;
+            }
+        }
+        else
+        {
+            session = await CreateSessionAsync(item, entryPath, choice.Scope, SessionKind.OpenWith);
+            if (session is null) return;
+            target = _vault.Workspace.MainFilePath(session); // folders open in Explorer
+        }
 
         string? appName;
         try
@@ -614,39 +663,45 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 if (!AppAssociations.ShowWindowsOpenWith(target, System.Windows.Application.Current?.MainWindow))
                 {
-                    await DiscardSessionQuietlyAsync(session.Id);
+                    if (session is not null) await DiscardSessionQuietlyAsync(session.Id);
                     StatusMessage = "Cancelled";
                     return;
                 }
                 appName = "an app chosen in Windows";
-                _vault.Workspace.RecordLaunch(session.Id, null, appName, null);
+                if (session is not null) _vault.Workspace.RecordLaunch(session.Id, null, appName, null);
             }
             else if (choice.App is { } app)
             {
                 var pid = AppAssociations.Launch(app.ExePath, target);
                 appName = app.Name;
-                _vault.Workspace.RecordLaunch(session.Id, app.ExePath, app.Name, pid);
+                if (session is not null) _vault.Workspace.RecordLaunch(session.Id, app.ExePath, app.Name, pid);
             }
             else
             {
                 if (ShellLauncher.Open(target) is { } error)
                 {
                     _dialogs.ShowError("Can't open", error + "\n\nUse Open with… to pick an app.");
-                    await DiscardSessionQuietlyAsync(session.Id);
+                    if (session is not null) await DiscardSessionQuietlyAsync(session.Id);
                     return;
                 }
                 var (exe, name) = AppAssociations.DefaultApp(extension);
-                appName = item.Kind == ItemKind.Folder && entryPath is null ? "File Explorer" : name ?? "the default app";
-                _vault.Workspace.RecordLaunch(session.Id, exe, appName, null);
+                appName = item.Kind is ItemKind.Folder or ItemKind.Linked && entryPath is null ? "File Explorer" : name ?? "the default app";
+                if (session is not null) _vault.Workspace.RecordLaunch(session.Id, exe, appName, null);
             }
         }
         catch (Exception ex)
         {
-            _log.Error($"Launching an app for session {session.Id} failed", ex);
+            _log.Error($"Launching an app for '{fileName}' failed", ex);
             _dialogs.ShowError("Can't open", ex.Message);
             return;
         }
 
+        if (session is null)
+        {
+            _log.Info($"Opened '{target}' (linked folder) with {appName}.");
+            StatusMessage = $"Opened “{fileName}” in {appName}";
+            return;
+        }
         if (Sessions.FirstOrDefault(s => s.Id == session.Id) is { } vm && _vault.Sessions.Get(session.Id) is { } fresh) vm.Session = fresh;
         UpdateRunningStates();
         _log.Info($"Opened working copy {session.Id} of '{fileName}' with {appName}.");
@@ -699,7 +754,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         else if (target.Extension.Length == 0)
         {
-            text = target.EntryPath is null && target.Item.Kind == ItemKind.Folder ? "Open in File Explorer" : "Open";
+            text = target.EntryPath is null && target.Item.Kind is ItemKind.Folder or ItemKind.Linked ? "Open in File Explorer" : "Open";
             hint = "";
         }
         else if (_vault.Sessions.GetPreference(target.Extension) is { } preference && File.Exists(preference.AppPath))
@@ -873,6 +928,528 @@ public sealed partial class MainViewModel : ObservableObject
         System.Windows.Application.Current?.Dispatcher.BeginInvoke(LoadFavourites);
     }
 
+    // ===================== Storage locations =====================
+
+    private LocationRegistry? _locationRegistry;
+    private string _activeLocationId = "";
+    private string? _startupNotice;
+
+    /// <summary>All storage locations; exactly one is open (Settings → Storage locations, sidebar switcher).</summary>
+    public ObservableCollection<LocationViewModel> Locations { get; } = [];
+
+    [ObservableProperty] private string _activeLocationName = "Main";
+
+    [ObservableProperty] private string _activeLocationDetail = "";
+
+    /// <summary>Called by the app right after start-up with the list and the location that was opened.</summary>
+    internal void AttachLocations(LocationRegistry registry, string activeId, string? notice)
+    {
+        _locationRegistry = registry;
+        _activeLocationId = activeId;
+        _startupNotice = notice;
+        RefreshLocations();
+    }
+
+    internal void RefreshLocations()
+    {
+        if (_locationRegistry is null) return;
+        LocationList list;
+        try
+        {
+            list = _locationRegistry.Load();
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not read the storage location list: {ex.Message}");
+            return;
+        }
+        Locations.Clear();
+        foreach (var location in list.Locations)
+        {
+            var isActive = location.Id == _activeLocationId;
+            var vm = new LocationViewModel(location, isActive, isActive || _locationRegistry.IsAvailable(location), RenameLocation);
+            Locations.Add(vm);
+            if (isActive) ActiveLocationName = location.Name;
+        }
+        UpdateLocationDetails();
+    }
+
+    /// <summary>Counts for the open location come from memory; the others are read (read-only) in the background.</summary>
+    private void UpdateLocationDetails()
+    {
+        UpdateActiveLocationDetail();
+        foreach (var vm in Locations)
+        {
+            if (vm.IsActive || !vm.IsAvailable) continue;
+            var target = vm;
+            _ = Task.Run(() => LocationRegistry.Summarize(target.Path)).ContinueWith(t =>
+                    target.Detail = t.Result is { } s ? $"{s.Items:N0} item{(s.Items == 1 ? "" : "s")} · {SizeFormatter.Format(s.Bytes)}" : "Can't be read",
+                TaskScheduler.FromCurrentSynchronizationContext());
+        }
+    }
+
+    /// <summary>Item count and size of the open location (cheap: from memory), for the sidebar switcher.</summary>
+    private void UpdateActiveLocationDetail()
+    {
+        if (Locations.FirstOrDefault(l => l.IsActive) is not { } active) return;
+        var stored = Items.Count(i => i.IsStored);   // files shown from e.g. Downloads don't belong to the location
+        active.Detail = $"{stored:N0} item{(stored == 1 ? "" : "s")} · {SizeFormatter.Format(Items.Sum(i => i.Item.TotalStoredBytes))}";
+        ActiveLocationDetail = active.ShortDetail;
+    }
+
+    private void RenameLocation(LocationViewModel location, string name)
+    {
+        try
+        {
+            _locationRegistry?.Rename(location.Id, name);
+            if (location.IsActive) ActiveLocationName = name;
+            StatusMessage = $"Renamed the storage location to “{name}”";
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Renaming a storage location failed", ex);
+            StatusMessage = "Couldn't rename the storage location (see the log).";
+        }
+    }
+
+    /// <summary>Opens another storage location: LIMBOFILES restarts there; the current one stays in the list.</summary>
+    [RelayCommand]
+    private void ActivateLocation(LocationViewModel? location)
+    {
+        if (location is null || _locationRegistry is null || location.IsActive) return;
+        if (!location.IsAvailable)
+        {
+            _dialogs.ShowWarning("Not available", $"“{location.Name}” ({location.Path}) can't be opened right now — is the drive connected?");
+            return;
+        }
+        if (IsBusy)
+        {
+            StatusMessage = "Wait until the current task has finished, then switch.";
+            return;
+        }
+        var running = Sessions.Count(s => s.IsRunning);
+        if (!_dialogs.Confirm($"Open “{location.Name}”?",
+                $"LIMBOFILES restarts and opens “{location.Name}” ({location.Path}).\n\n" +
+                $"“{ActiveLocationName}” closes but stays in your list with all its files — switch back any time." +
+                (running > 0 ? $"\n\n{running} working cop{(running == 1 ? "y is" : "ies are")} still open in other apps; {(running == 1 ? "it stays" : "they stay")} in “{ActiveLocationName}”." : "")))
+            return;
+        try
+        {
+            _locationRegistry.Activate(location.Id);
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError("Couldn't switch", ex.Message);
+            return;
+        }
+        (System.Windows.Application.Current as App)?.Restart();
+    }
+
+    /// <summary>Starts a new, empty storage location (it takes over your favourite apps, default apps and settings).</summary>
+    [RelayCommand]
+    private async Task NewLocation()
+    {
+        if (_locationRegistry is null) return;
+        var chosen = _dialogs.PickFolder("Choose a folder for the new storage location (an empty folder, e.g. on another drive)", null);
+        if (chosen is null) return;
+        var (root, problem) = LocationRegistry.PrepareNewRoot(chosen, _locationRegistry.Load().Locations);
+        if (root is null)
+        {
+            _dialogs.ShowWarning("Choose another folder", problem ?? "That folder can't be used.");
+            return;
+        }
+
+        // A folder in Downloads/Desktop/Documents: people usually want to SEE what's in it, so ask which one is meant.
+        if (LocationRegistry.PersonalFolderOf(chosen) is { } personal)
+        {
+            var choice = _dialogs.Choose($"A folder in your {personal}",
+                $"{chosen}\n\nDo you want to see what's in this folder, or keep LIMBOFILES' own storage there?",
+                [
+                    new Choice("Show it with Fetch", "See every file and sub-folder in LIMBOFILES — nothing is copied. It's added under FOLDERS in the sidebar."),
+                    new Choice("Use as storage location", $"LIMBOFILES keeps its own stored copies in {root}."),
+                ]);
+            if (choice is null) return;
+            if (choice == 0)
+            {
+                if (LinkFolder(chosen) is { } folder) await OpenLinkedFolder(folder);
+                return;
+            }
+        }
+
+        try
+        {
+            var newVault = LimboVault.Open(new LimboFiles.Core.Vault.VaultPaths(root), _log);
+            foreach (var favourite in _vault.Sessions.GetFavourites()) newVault.Sessions.AddFavourite(favourite.AppPath, favourite.AppName);
+            foreach (var preference in _vault.Sessions.GetAllPreferences()) newVault.Sessions.SetPreference(preference.Extension, preference.AppPath, preference.AppName);
+            newVault.Settings.Save(Settings with { LinkedFolders = [] });
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Creating a storage location in '{root}' failed", ex);
+            _dialogs.ShowError("Couldn't create the storage location", ImportService.Describe(ex));
+            return;
+        }
+
+        var name = Path.GetFileName(root);
+        if (string.Equals(name, "LIMBOFILES", StringComparison.OrdinalIgnoreCase))
+            name = Path.GetFileName(Path.GetDirectoryName(root)) is { Length: > 0 } parent ? parent : $"LIMBOFILES on {Path.GetPathRoot(root)?.TrimEnd('\\')}";
+        var list = _locationRegistry.Add(name, root, activate: false);
+        RefreshLocations();
+        var added = list.Locations.Last(l => string.Equals(l.Path, LocationRegistry.Normalize(root), StringComparison.OrdinalIgnoreCase));
+        if (_dialogs.Confirm("Storage location created",
+                $"“{added.Name}” is ready in:\n{root}\n\nYour favourite apps, default apps and settings were copied to it. Rename it in the list if you like.\n\nOpen it now? (LIMBOFILES restarts; “{ActiveLocationName}” stays in the list.)"))
+        {
+            _locationRegistry.Activate(added.Id);
+            (System.Windows.Application.Current as App)?.Restart();
+        }
+    }
+
+    /// <summary>Adds a LIMBOFILES folder that already exists (e.g. on an external drive) to the list.</summary>
+    [RelayCommand]
+    private void AddExistingLocation()
+    {
+        if (_locationRegistry is null) return;
+        var chosen = _dialogs.PickFolder("Choose an existing LIMBOFILES storage folder (it contains a Database folder)", null);
+        if (chosen is null) return;
+        if (LocationRegistry.CheckExisting(chosen, _locationRegistry.Load().Locations) is { } problem)
+        {
+            _dialogs.ShowWarning("Not a LIMBOFILES storage folder", problem);
+            return;
+        }
+        var root = LocationRegistry.Normalize(chosen);
+        var name = Path.GetFileName(root) is { Length: > 0 } n && !string.Equals(n, "LIMBOFILES", StringComparison.OrdinalIgnoreCase)
+            ? n : $"LIMBOFILES on {Path.GetPathRoot(root)?.TrimEnd('\\')}";
+        var list = _locationRegistry.Add(name, root, activate: false);
+        RefreshLocations();
+        var added = list.Locations.First(l => string.Equals(l.Path, root, StringComparison.OrdinalIgnoreCase));
+        if (added.Id != _activeLocationId && _dialogs.Confirm("Storage location added",
+                $"“{added.Name}” is in your list now.\n\nOpen it now? (LIMBOFILES restarts; “{ActiveLocationName}” stays in the list.)"))
+        {
+            _locationRegistry.Activate(added.Id);
+            (System.Windows.Application.Current as App)?.Restart();
+        }
+    }
+
+    /// <summary>Takes a location off the list — its folder and files are never deleted.</summary>
+    [RelayCommand]
+    private void RemoveLocation(LocationViewModel? location)
+    {
+        if (location is null || _locationRegistry is null || location.IsActive) return;
+        if (!_dialogs.Confirm("Remove from the list?",
+                $"Remove “{location.Name}” from your storage locations?\n\nThe folder and all its files stay on disk:\n{location.Path}\n\nUse “Add existing…” to bring it back.")) return;
+        try
+        {
+            _locationRegistry.Remove(location.Id);
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError("Couldn't remove it", ex.Message);
+            return;
+        }
+        RefreshLocations();
+        StatusMessage = $"Removed “{location.Name}” from the list (its folder is untouched)";
+    }
+
+    [RelayCommand]
+    private void ShowLocationFolder(LocationViewModel? location)
+    {
+        if (location is null) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{location.Path}\"") { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Couldn't open Explorer: {ex.Message}";
+        }
+    }
+
+    // ===================== Linked folders & Fetch (show a folder without copying) =====================
+
+    /// <summary>Folders on the PC that LIMBOFILES shows directly (sidebar "FOLDERS", e.g. Downloads). Nothing is copied.</summary>
+    public ObservableCollection<LinkedFolderViewModel> LinkedFolders { get; } = [];
+
+    public bool HasLinkedFolders => LinkedFolders.Count > 0;
+
+    private void LoadLinkedFolders()
+    {
+        LinkedFolders.Clear();
+        foreach (var path in Settings.LinkedFolders) LinkedFolders.Add(new LinkedFolderViewModel(path));
+        OnPropertyChanged(nameof(HasLinkedFolders));
+    }
+
+    private static bool SamePath(string? a, string? b) =>
+        a is not null && b is not null && string.Equals(LinkedFolder.Normalize(a), LinkedFolder.Normalize(b), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Shows everything in a linked folder — all files and sub-folders, read live from disk.</summary>
+    [RelayCommand]
+    private async Task OpenLinkedFolder(LinkedFolderViewModel? folder)
+    {
+        if (folder is null) return;
+        if (LinkedFolder.CheckFolder(folder.Path, _vault.Paths) is { } problem)
+        {
+            _dialogs.ShowWarning("Can't show this folder", $"{problem}\n\n{folder.Path}");
+            return;
+        }
+        IsQuickMenuOpen = false;
+        SettingsPage = null;
+        IsSessionsOpen = false;
+        if (Contents is { IsLinked: true } open && SamePath(open.Owner.Item.SourcePath, folder.Path))
+        {
+            await open.RefreshAsync();
+            return;
+        }
+        var owner = new ItemViewModel(LinkedFolder.ItemFor(folder.Path), _thumbnails);
+        var contents = new ContentsViewModel(this, _vault, owner);
+        Contents = contents;
+        await contents.LoadAsync();
+        RefreshDerived();
+    }
+
+    /// <summary>
+    /// The Fetch button: reads your folders (e.g. Downloads) again and puts everything in the library — sorted into
+    /// Images, Archives, 3D Models… — without copying. The first time it asks which folder.
+    /// </summary>
+    [RelayCommand]
+    private async Task Fetch()
+    {
+        if (LinkedFolders.Count == 0 && AddLinkedFolderCore() is null) return;
+        if (Contents is { IsLinked: true } open)
+        {
+            await open.RefreshAsync(); // stay in the folder view, but read it again
+        }
+        else
+        {
+            SettingsPage = null;
+            IsSessionsOpen = false;
+            IsQuickMenuOpen = false;
+            SelectedCategory = Categories[0];
+        }
+        await RefreshLinkedItemsAsync();
+        var count = Items.Count(i => i.IsLinked);
+        StatusMessage = $"Fetched {count:N0} item{(count == 1 ? "" : "s")} from {string.Join(", ", LinkedFolders.Select(f => f.Name))} — shown where they are, nothing copied";
+    }
+
+    [RelayCommand]
+    private async Task AddLinkedFolder()
+    {
+        if (AddLinkedFolderCore() is null) return;
+        Contents = null;
+        SettingsPage = null;
+        IsSessionsOpen = false;
+        SelectedCategory = Categories[0];
+        await RefreshLinkedItemsAsync();
+    }
+
+    private LinkedFolderViewModel? AddLinkedFolderCore()
+    {
+        var chosen = _dialogs.PickFolder("Choose a folder to show in LIMBOFILES (e.g. Downloads) — nothing is copied", null);
+        return chosen is null ? null : LinkFolder(chosen);
+    }
+
+    /// <summary>Adds a folder to FOLDERS (or finds it there already).</summary>
+    private LinkedFolderViewModel? LinkFolder(string chosen)
+    {
+        if (LinkedFolder.CheckFolder(chosen, _vault.Paths) is { } problem)
+        {
+            _dialogs.ShowWarning("Choose another folder", problem);
+            return null;
+        }
+        var full = LinkedFolder.Normalize(chosen);
+        if (LinkedFolders.FirstOrDefault(f => SamePath(f.Path, full)) is { } existing) return existing;
+        UpdateSettings(s => s with { LinkedFolders = [.. s.LinkedFolders, full] });
+        LoadLinkedFolders();
+        _ = RefreshLinkedItemsAsync();
+        StatusMessage = $"“{Path.GetFileName(full)}” is now in your library and under FOLDERS in the sidebar";
+        return LinkedFolders.FirstOrDefault(f => SamePath(f.Path, full));
+    }
+
+    /// <summary>Takes a folder out of the sidebar. The folder and its files are not changed.</summary>
+    [RelayCommand]
+    private void RemoveLinkedFolder(LinkedFolderViewModel? folder)
+    {
+        if (folder is null) return;
+        if (!_dialogs.Confirm("Stop showing this folder?",
+                $"Stop showing “{folder.Name}” in LIMBOFILES?\n\n{folder.Path}\n\nThe folder and its files aren't changed.")) return;
+        UpdateSettings(s => s with { LinkedFolders = s.LinkedFolders.Where(p => !SamePath(p, folder.Path)).ToList() });
+        if (Contents is { IsLinked: true } open && SamePath(open.Owner.Item.SourcePath, folder.Path)) CloseContents();
+        LoadLinkedFolders();
+        _ = RefreshLinkedItemsAsync();
+    }
+
+    /// <summary>Delete inside a linked folder: the real files and folders go to the Recycle Bin (after a confirmation).</summary>
+    internal async Task DeleteLinkedEntriesAsync(ContentsViewModel contents, IReadOnlyList<EntryViewModel> entries)
+    {
+        if (entries.Count == 0 || contents.Owner.Item.SourcePath is not { } root || IsBusy) return;
+        var folderName = contents.Owner.Name;
+        var list = string.Join("\n", entries.Take(10).Select(e => $"• {e.Name}{(e.IsDirectory ? "  (folder, with everything in it)" : "")}"));
+        if (entries.Count > 10) list += $"\n…and {entries.Count - 10} more";
+        var network = root.StartsWith(@"\\", StringComparison.Ordinal) || LocationRegistry.IsNetworkPath(root);
+        if (!_dialogs.Confirm("Delete from the folder?",
+                $"Delete {(entries.Count == 1 ? $"“{entries[0].Name}”" : $"{entries.Count} items")} from “{folderName}”?\n\n{list}\n\n" +
+                (network ? "This folder is on a network drive: there is no Recycle Bin, so this can't be undone."
+                         : "They go to the Recycle Bin, so you can restore them from there."), destructive: true))
+            return;
+
+        IsBusy = true;
+        ProgressText = "Deleting…";
+        var failed = new List<string>();
+        try
+        {
+            await Task.Run(() =>
+            {
+                foreach (var entry in entries)
+                {
+                    try
+                    {
+                        RecycleBin.Send(LinkedFolder.FullPath(root, entry.Path));
+                    }
+                    catch (Exception ex)
+                    {
+                        failed.Add($"{entry.Name}: {ImportService.Describe(ex)}");
+                    }
+                }
+            });
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+        }
+        _log.Info($"Deleted {entries.Count - failed.Count} entr(ies) from linked folder '{root}' (Recycle Bin).");
+        await contents.RefreshAsync();
+        _ = RefreshLinkedItemsAsync(); // the library shows the folder too
+        StatusMessage = $"{entries.Count - failed.Count} item{(entries.Count - failed.Count == 1 ? "" : "s")} moved to the Recycle Bin";
+        if (failed.Count > 0)
+            _dialogs.ShowWarning("Some items couldn't be deleted", string.Join("\n", failed.Take(12).Select(f => "• " + f)) + "\n\nAre they open in another app?");
+    }
+
+    /// <summary>"Keep a copy in LIMBOFILES": imports the selected files/folders from the linked folder (they also stay where they are).</summary>
+    internal Task CopyLinkedIntoVaultAsync(ContentsViewModel contents, IReadOnlyList<EntryViewModel> entries)
+    {
+        if (entries.Count == 0 || contents.Owner.Item.SourcePath is not { } root) return Task.CompletedTask;
+        return ImportPathsAsync(entries.Select(e => LinkedFolder.FullPath(root, e.Path)).ToList(), ImportMode.Copy);
+    }
+
+    internal void ShowLinkedInExplorer(ContentsViewModel contents, EntryViewModel? entry)
+    {
+        if (contents.Owner.Item.SourcePath is not { } root) return;
+        try
+        {
+            var arguments = entry is null ? $"\"{root}\"" : $"/select,\"{LinkedFolder.FullPath(root, entry.Path)}\"";
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Couldn't open Explorer: {ex.Message}";
+        }
+    }
+
+    // ===================== Files from linked folders in the library =====================
+
+    private bool _linkedRefreshing;
+    private DateTime _linkedRefreshedUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// Puts the top level of every linked folder (e.g. Downloads) into the library, sorted into Images, Archives,
+    /// 3D Models… like stored items — read from disk, nothing copied. Items that didn't change keep their tile.
+    /// </summary>
+    internal async Task RefreshLinkedItemsAsync()
+    {
+        if (_linkedRefreshing) return;
+        _linkedRefreshing = true;
+        try
+        {
+            var folders = Settings.LinkedFolders.ToList();
+            var found = await Task.Run(() => folders.Where(Directory.Exists).SelectMany(f =>
+            {
+                try
+                {
+                    return LinkedFolder.ListTopLevel(f);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Reading folder '{f}' failed: {ex.Message}");
+                    return [];
+                }
+            }).ToList());
+
+            // A file LIMBOFILES already holds a copy of (e.g. a zip opened from Downloads) shows only once: as the stored copy.
+            var storedCopies = Items.Where(i => i.IsStored && i.Item.SourcePath is not null)
+                .Select(i => (Path: LinkedFolder.Normalize(i.Item.SourcePath!).ToUpperInvariant(), i.Item.SizeBytes)).ToHashSet();
+            found = found.Where(i => i.Kind != ItemKind.LinkedFile
+                                     || !storedCopies.Contains((LinkedFolder.Normalize(i.SourcePath!).ToUpperInvariant(), i.SizeBytes))).ToList();
+            var wanted = found.ToDictionary(i => i.Id, StringComparer.Ordinal);
+            foreach (var vm in Items.Where(i => i.IsLinked && !wanted.ContainsKey(i.Id)).ToList())
+            {
+                Items.Remove(vm);
+                QuickResults.Remove(vm);
+                if (SelectedItem == vm) SelectedItem = null;
+            }
+            var present = Items.Where(i => i.IsLinked).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var item in found.Where(i => !present.Contains(i.Id)))
+                Items.Add(new ItemViewModel(item, _thumbnails));
+            _linkedRefreshedUtc = DateTime.UtcNow;
+            RefreshView();
+        }
+        finally
+        {
+            _linkedRefreshing = false;
+        }
+    }
+
+    /// <summary>When LIMBOFILES comes to the front again, pick up what changed in the folders meanwhile (at most every few seconds).</summary>
+    internal void OnWindowActivated()
+    {
+        if (Settings.LinkedFolders.Count > 0 && DateTime.UtcNow - _linkedRefreshedUtc > TimeSpan.FromSeconds(5))
+            _ = RefreshLinkedItemsAsync();
+    }
+
+    /// <summary>Delete for files/folders shown in the library from e.g. Downloads: the real ones go to the Recycle Bin (asks first).</summary>
+    private async Task DeleteLinkedItemsAsync(IReadOnlyList<ItemViewModel> items)
+    {
+        var paths = items.Where(i => i.Item.SourcePath is not null).Select(i => (i.Name, Path: i.Item.SourcePath!, i.IsFolder)).ToList();
+        if (paths.Count == 0) return;
+        var list = string.Join("\n", paths.Take(10).Select(p => $"• {p.Name}{(p.IsFolder ? "  (folder, with everything in it)" : "")}"));
+        if (paths.Count > 10) list += $"\n…and {paths.Count - 10} more";
+        var network = paths.Any(p => LocationRegistry.IsNetworkPath(p.Path));
+        if (!_dialogs.Confirm("Delete from the folder?",
+                $"{(paths.Count == 1 ? $"“{paths[0].Name}”" : $"{paths.Count} items")} {(paths.Count == 1 ? "is" : "are")} shown from a folder on your PC (not stored in LIMBOFILES). Delete {(paths.Count == 1 ? "it" : "them")} there?\n\n{list}\n\n" +
+                (network ? "On a network drive there is no Recycle Bin, so this can't be undone." : "They go to the Recycle Bin, so you can restore them from there."), destructive: true))
+            return;
+
+        IsBusy = true;
+        ProgressText = "Deleting…";
+        var failed = new List<string>();
+        try
+        {
+            await Task.Run(() =>
+            {
+                foreach (var (name, path, _) in paths)
+                {
+                    try
+                    {
+                        RecycleBin.Send(path);
+                    }
+                    catch (Exception ex)
+                    {
+                        failed.Add($"{name}: {ImportService.Describe(ex)}");
+                    }
+                }
+            });
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+        }
+        _log.Info($"Moved {paths.Count - failed.Count} file(s)/folder(s) shown from linked folders to the Recycle Bin.");
+        await RefreshLinkedItemsAsync();
+        StatusMessage = $"{paths.Count - failed.Count} item{(paths.Count - failed.Count == 1 ? "" : "s")} moved to the Recycle Bin";
+        if (failed.Count > 0)
+            _dialogs.ShowWarning("Some items couldn't be deleted", string.Join("\n", failed.Take(12).Select(f => "• " + f)) + "\n\nAre they open in another app?");
+    }
+
     // ===================== Suggested apps ("Suggested for .ext") =====================
 
     /// <summary>Apps on this PC that can open the selected file (favourites excluded — they have their own row).</summary>
@@ -967,6 +1544,18 @@ public sealed partial class MainViewModel : ObservableObject
     internal async Task<string?> PrepareDragOutAsync(VaultItem item, string? entryPath)
     {
         if (item.State != ItemState.Ready) return null;
+        if (item.IsLinked) // the user's own file in e.g. Downloads: drag the real file, like Explorer
+        {
+            try
+            {
+                var real = entryPath is null ? item.SourcePath! : LinkedFolder.FullPath(item.SourcePath!, entryPath);
+                return File.Exists(real) || Directory.Exists(real) ? real : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
         var session = await _vault.Workspace.FindReusableDragOutAsync(item.Id, entryPath)
                       ?? await CreateSessionAsync(item, entryPath, WorkspaceScope.SingleFile, SessionKind.DragOut);
         return session is null ? null : _vault.Workspace.MainFilePath(session);
@@ -1133,6 +1722,11 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task BrowseSelected()
     {
         if (SelectedItem is not { CanBrowse: true } item) return;
+        if (item.Item.IsLinkedArchive)
+        {
+            await OpenLinkedArchiveAsync(item.Item.SourcePath!);
+            return;
+        }
         var contents = new ContentsViewModel(this, _vault, item);
         Contents = contents;
         await contents.LoadAsync();
@@ -1140,6 +1734,50 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     private bool CanBrowseSelected() => SelectedItem is { CanBrowse: true };
+
+    /// <summary>
+    /// A zip (or 7z, rar…) shown from e.g. Downloads: to open it inside LIMBOFILES — browse, preview and drag files
+    /// straight into other apps — LIMBOFILES takes a verified copy of just that archive (the original stays where it
+    /// is) and opens the copy like any stored archive. A copy taken earlier is reused.
+    /// </summary>
+    internal async Task OpenLinkedArchiveAsync(string path)
+    {
+        var stored = FindStoredCopy(path);
+        if (stored is null)
+        {
+            await ImportPathsAsync([path], ImportMode.Copy);
+            stored = FindStoredCopy(path);
+            if (stored is null) return; // the import already explained what went wrong
+            _log.Info($"Took a copy of '{path}' to open it inside LIMBOFILES.");
+        }
+        // The stored copy replaces the tile of the original in the library.
+        foreach (var vm in Items.Where(i => i.Item.Kind == ItemKind.LinkedFile && SamePath(i.Item.SourcePath, path)).ToList())
+        {
+            Items.Remove(vm);
+            QuickResults.Remove(vm);
+        }
+        RefreshDerived();
+        Contents = null;
+        SelectedItem = stored;
+        if (stored.CanBrowse) await BrowseSelected();
+        StatusMessage = $"Opened “{stored.Name}” — the original stays in {Path.GetFileName(Path.GetDirectoryName(path))}";
+    }
+
+    /// <summary>A stored copy of this exact file (same place and size), if LIMBOFILES already has one.</summary>
+    private ItemViewModel? FindStoredCopy(string path)
+    {
+        long size;
+        try
+        {
+            size = new FileInfo(path).Length;
+        }
+        catch
+        {
+            return null;
+        }
+        return Items.LastOrDefault(i => i.IsStored && i.Item.Kind == ItemKind.File && i.Item.State == ItemState.Ready
+                                        && i.Item.SizeBytes == size && SamePath(i.Item.SourcePath, path));
+    }
 
     /// <summary>Enter / double-click on an item: browse archives and folders, preview images.</summary>
     [RelayCommand]
@@ -1153,7 +1791,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var owner = Contents?.Owner;
         Contents = null;
-        if (owner is not null) SelectedItem = owner;
+        if (owner is not null && Items.Contains(owner)) SelectedItem = owner; // a folder opened from the sidebar isn't in the item list
         RefreshDerived();
     }
 
@@ -1323,7 +1961,11 @@ public sealed partial class MainViewModel : ObservableObject
 
         _ = IndexPendingArchivesAsync();
         LoadFavourites();
+        UpdateLocationDetails();
+        if (_startupNotice is { } notice) _dialogs.ShowWarning("Storage location not available", notice);
         StartCleanupSchedule();
+        LoadLinkedFolders();
+        _ = RefreshLinkedItemsAsync(); // files from e.g. Downloads join the library
         await LoadSessionsAsync();
         if (startupFiles.Length > 0) await ImportPathsAsync(startupFiles, ImportMode.Copy);
         await RunCleanupAsync(manual: false);
@@ -1472,6 +2114,8 @@ public sealed partial class MainViewModel : ObservableObject
         SaveSelectedCommand.NotifyCanExecuteChanged();
         DeleteSelectedCommand.NotifyCanExecuteChanged();
         CompareSelectedCommand.NotifyCanExecuteChanged();
+        KeepCopySelectedCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(DeleteSelectedLabel));
         RefreshOpenTarget();
     }
 
@@ -1487,7 +2131,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void CompareSelected()
     {
         if (!CanCompareSelected()) return;
-        CompareSource Source(ItemViewModel i) => new(i.Name, _vault.Paths.OriginalFile(i.Id, i.Name), i.SizeBytes);
+        CompareSource Source(ItemViewModel i) => new(i.Name, FilePathOf(i.Item), i.SizeBytes);
         _dialogs.ShowCompare(Source(SelectedItems[0]), Source(SelectedItems[1]));
     }
 
@@ -1585,7 +2229,17 @@ public sealed partial class MainViewModel : ObservableObject
         if (SelectedItem is { } item) await SaveAsync(item, null);
     }
 
-    private bool CanSaveSelected() => !IsBusy && ActionItems.Count > 0 && ActionItems.All(i => i.IsAvailable);
+    private bool CanSaveSelected() => !IsBusy && ActionItems.Count > 0 && ActionItems.All(i => i.IsAvailable && i.IsStored);
+
+    /// <summary>Files shown from e.g. Downloads: "Keep a copy" stores them in LIMBOFILES (they also stay where they are).</summary>
+    [RelayCommand(CanExecute = nameof(CanKeepCopySelected))]
+    private Task KeepCopySelected() =>
+        ImportPathsAsync(ActionItems.Where(i => i.IsLinked && i.Item.SourcePath is not null).Select(i => i.Item.SourcePath!).ToList(), ImportMode.Copy);
+
+    private bool CanKeepCopySelected() => !IsBusy && ActionItems.Count > 0 && ActionItems.All(i => i.IsLinked);
+
+    /// <summary>The delete button's text: stored items leave LIMBOFILES; shown files go to the Recycle Bin.</summary>
+    public string DeleteSelectedLabel => ActionItems.Count > 0 && ActionItems.All(i => i.IsLinked) ? "Delete (Recycle Bin)" : "Delete from LIMBOFILES";
 
     /// <summary>Settings → Saving: choose the folder the Save dialog starts in.</summary>
     internal bool PickDefaultSaveFolder()
@@ -1692,6 +2346,14 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task DeleteItemsAsync(IReadOnlyList<ItemViewModel> items, bool confirm)
     {
         if (IsBusy || items.Count == 0) return;
+        // Files shown from e.g. Downloads are the user's own files: they go to the Recycle Bin (asked separately).
+        var linked = items.Where(i => i.IsLinked).ToList();
+        if (linked.Count > 0)
+        {
+            await DeleteLinkedItemsAsync(linked);
+            items = items.Where(i => i.IsStored).ToList();
+            if (items.Count == 0) return;
+        }
         RemovalPlan plan;
         try
         {
@@ -1808,6 +2470,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (result.Problems.Count > 0)
             _dialogs.ShowWarning("Some things couldn't be deleted",
                 string.Join("\n", result.Problems.Take(12).Select(p => "• " + p)) + "\n\nLIMBOFILES will try again the next time it starts.");
+        UpdateLocationDetails();
     }
 
     /// <summary>Brings the item and session lists in line with the database after a delete.</summary>
@@ -1815,6 +2478,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         foreach (var vm in Items.ToList())
         {
+            if (vm.IsLinked) continue; // files shown from e.g. Downloads aren't in the database
             if (_vault.Items.Get(vm.Id) is { } current)
             {
                 if (current != vm.Item) vm.Item = current;
@@ -1888,7 +2552,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (SelectedItem is { } item) TogglePin(item);
     }
 
-    private bool CanTogglePinSelected() => SelectedItem is not null;
+    private bool CanTogglePinSelected() => SelectedItem is { IsStored: true }; // pins are stored with the item; shown files can't be pinned
 
     private void TogglePin(ItemViewModel item)
     {
@@ -2042,5 +2706,6 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ItemCountText));
         OnPropertyChanged(nameof(UsedText));
         OnPropertyChanged(nameof(FreeText));
+        UpdateActiveLocationDetail();
     }
 }

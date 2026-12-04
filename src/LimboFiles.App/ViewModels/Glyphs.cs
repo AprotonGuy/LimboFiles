@@ -15,7 +15,7 @@ public static class Glyphs
     public const string Other = "\uE7C3";
     public const string Folder = "\uE8B7";
 
-    public static string For(VaultItem item) => item.Kind == ItemKind.Folder ? Folder : For(item.Category);
+    public static string For(VaultItem item) => item.Kind is ItemKind.Folder or ItemKind.Linked ? Folder : For(item.Category);
 
     public static string For(FileCategory category) => category switch
     {
@@ -28,7 +28,7 @@ public static class Glyphs
         _ => Other,
     };
 
-    public static string Label(VaultItem item) => item.Kind == ItemKind.Folder ? "Folder" : Label(item.Category);
+    public static string Label(VaultItem item) => item.Kind is ItemKind.Folder or ItemKind.Linked ? "Folder" : Label(item.Category);
 
     public static string Label(FileCategory category) => category switch
     {

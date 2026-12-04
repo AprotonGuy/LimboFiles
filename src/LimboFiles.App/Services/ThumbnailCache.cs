@@ -23,7 +23,7 @@ public sealed class ThumbnailCache(LimboVault vault, ILimboLog log)
     private readonly SemaphoreSlim _gate = new(2);
 
     public bool IsCandidate(VaultItem item) =>
-        item.State == ItemState.Ready && item.Kind == ItemKind.File && item.ThumbState != ThumbState.Failed
+        item.State == ItemState.Ready && item.Kind is ItemKind.File or ItemKind.LinkedFile && item.ThumbState != ThumbState.Failed
         && ViewerFormats.KindOf(item.Extension) switch
         {
             ViewerKind.Raster or ViewerKind.AnimatedGif => ImageService.CanDecode(item),
@@ -62,7 +62,8 @@ public sealed class ThumbnailCache(LimboVault vault, ILimboLog log)
         string original;
         try
         {
-            original = paths.OriginalFile(item.Id, item.OriginalName);
+            // A file shown from e.g. Downloads is read where it is; its thumbnail is cached like any other.
+            original = item.Kind == ItemKind.LinkedFile ? item.SourcePath! : paths.OriginalFile(item.Id, item.OriginalName);
         }
         catch (UnsafePathException)
         {

@@ -40,6 +40,9 @@ public sealed record LimboSettings
 
     public bool IsListView { get; init; }
 
+    /// <summary>Inside zips and folders: list rows instead of tiles with large photo previews (tiles by default).</summary>
+    public bool ContentsListView { get; init; }
+
     public ItemSort Sort { get; init; } = ItemSort.NewestFirst;
 
     public ViewerBackground ViewerBackground { get; init; } = ViewerBackground.Checkerboard;
@@ -51,6 +54,12 @@ public sealed record LimboSettings
 
     /// <summary>Folder the Save dialog opens in (the last one used).</summary>
     public string? LastSaveFolder { get; init; }
+
+    /// <summary>
+    /// Folders on the PC that LIMBOFILES shows directly (e.g. Downloads) — "Fetch" opens them; nothing is copied.
+    /// Each storage location has its own list.
+    /// </summary>
+    public IReadOnlyList<string> LinkedFolders { get; init; } = [];
 }
 
 /// <summary>Loads and saves settings safely: a damaged file never stops LIMBOFILES and is kept for inspection.</summary>

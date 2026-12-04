@@ -18,6 +18,10 @@ public enum ItemKind
     File = 0,
     /// <summary>An imported folder, kept as one item with its structure.</summary>
     Folder = 1,
+    /// <summary>A folder on the PC shown directly (e.g. Downloads) — nothing copied, never stored in the database.</summary>
+    Linked = 2,
+    /// <summary>A file in such a folder, listed in the library where it is — nothing copied, never stored in the database.</summary>
+    LinkedFile = 3,
 }
 
 /// <summary>Lifecycle of a vault item. Stored as an integer — never renumber.</summary>

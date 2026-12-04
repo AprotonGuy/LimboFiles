@@ -58,6 +58,11 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
     public string Glyph => IsDirectory ? Glyphs.Folder : IsBlocked ? "" : Glyphs.For(Category);
     public long SizeBytes => IsDirectory ? folderBytes : Entry.SizeBytes;
     public string SizeText => SizeFormatter.Format(SizeBytes);
+
+    /// <summary>Tile tag: "PNG", "FOLDER"…</summary>
+    public string ExtensionLabel => IsDirectory ? "FOLDER" : IsBlocked ? "BLOCKED" : Extension.Length == 0 ? "FILE" : Extension.ToUpperInvariant();
+
+    public string TileSubtitle => IsDirectory ? $"{folderChildren:N0} item{(folderChildren == 1 ? "" : "s")} · {SizeText}" : SizeText;
     public string PackedText => inArchive && !IsDirectory && Entry.PackedBytes > 0 ? SizeFormatter.Format(Entry.PackedBytes) : "";
     public string ModifiedText => Entry.ModifiedUtc?.ToLocalTime().ToString("d MMM yyyy, HH:mm") ?? "";
 
@@ -89,7 +94,10 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
             if (PackedText.Length > 0) rows.Add(new("Packed", PackedText));
             if (ModifiedText.Length > 0) rows.Add(new("Modified", ModifiedText));
             if (Entry.Sha256 is { Length: > 16 } sha) rows.Add(new("SHA-256", sha[..16] + "…", sha));
-            rows.Add(new("Status", IsBlocked ? $"Blocked — {Entry.RejectedReason}" : StatusText.Length > 0 ? StatusText : "Stored"));
+            // Stored folder items hash every file; files in a linked folder (e.g. Downloads) have no hash — they aren't copied.
+            rows.Add(new("Status", IsBlocked ? $"Blocked — {Entry.RejectedReason}"
+                : StatusText.Length > 0 ? StatusText
+                : Entry.Sha256 is null ? "In the folder (not copied)" : "Stored"));
             return rows;
         }
     }

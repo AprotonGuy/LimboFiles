@@ -36,6 +36,9 @@ public class UiSmokeTests
             var compare = new LimboFiles.App.CompareWindow(new LimboFiles.App.CompareSource("a.png", "a.png", 1), new LimboFiles.App.CompareSource("b.png", "b.png", 1));
             Assert.NotNull(compare.FindName("MatchToggle"));
             compare.Close();
+            var choice = new LimboFiles.App.ChoiceWindow("Title", "Message", [new LimboFiles.App.Choice("A", "first"), new LimboFiles.App.Choice("B", "second")]);
+            Assert.NotNull(choice.FindName("Choices"));
+            choice.Close();
 
             // The light theme must define exactly the same colour keys as the dark one, or a screen would crash on start.
             static HashSet<string> Keys(string name) =>

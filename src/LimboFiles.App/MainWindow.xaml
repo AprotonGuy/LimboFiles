@@ -119,6 +119,113 @@
             </Style.Triggers>
         </Style>
 
+        <DataTemplate x:Key="EntryRowTemplate" DataType="{x:Type vm:EntryViewModel}">
+            <Grid Background="Transparent" ToolTip="{Binding ToolTip}" MinHeight="26">
+                <Grid.InputBindings>
+                    <MouseBinding Gesture="LeftDoubleClick" CommandParameter="{Binding}"
+                                  Command="{Binding DataContext.OpenEntryCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" />
+                </Grid.InputBindings>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="34" />
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="80" />
+                    <ColumnDefinition Width="140" />
+                    <ColumnDefinition Width="100" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Glyph}" FontSize="16">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Limbo.Icon}">
+                            <Setter Property="Foreground" Value="{StaticResource Limbo.TextDim}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsWarning}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource Limbo.Danger}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Border Width="28" Height="28" HorizontalAlignment="Left" CornerRadius="5">
+                    <Border.Background>
+                        <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                    </Border.Background>
+                </Border>
+                <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                <TextBlock Grid.Column="2" Text="{Binding SizeText}" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}" />
+                <TextBlock Grid.Column="3" Text="{Binding PackedText}" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextFaint}" />
+                <TextBlock Grid.Column="4" Text="{Binding ModifiedText}" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}" />
+                <TextBlock Grid.Column="5" Text="{Binding StatusText}" VerticalAlignment="Center">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{StaticResource Limbo.TextFaint}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsExtracted}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource Limbo.Accent}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsWarning}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource Limbo.Danger}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
+        </DataTemplate>
+
+        <!-- Inside zips and folders: tiles with large previews of photos (default) -->
+        <DataTemplate x:Key="EntryTileTemplate" DataType="{x:Type vm:EntryViewModel}">
+            <StackPanel Width="156" ToolTip="{Binding ToolTip}" Background="Transparent">
+                <StackPanel.InputBindings>
+                    <MouseBinding Gesture="LeftDoubleClick" CommandParameter="{Binding}"
+                                  Command="{Binding DataContext.OpenEntryCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" />
+                </StackPanel.InputBindings>
+                <Grid Height="104">
+                    <Border Background="{StaticResource Limbo.TileArt}" CornerRadius="8" />
+                    <TextBlock Text="{Binding Glyph}" FontSize="38" HorizontalAlignment="Center"
+                               Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToCollapsed}}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Limbo.Icon}">
+                                <Setter Property="Foreground" Value="{StaticResource Limbo.TextDim}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsWarning}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource Limbo.Danger}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Border CornerRadius="8">
+                        <Border.Background>
+                            <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                        </Border.Background>
+                    </Border>
+                    <Border Background="{StaticResource Limbo.TagBg}" CornerRadius="5" Padding="6,1" Margin="6"
+                            HorizontalAlignment="Left" VerticalAlignment="Bottom">
+                        <TextBlock Text="{Binding ExtensionLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource Limbo.TextDim}" />
+                    </Border>
+                    <Border Background="{StaticResource Limbo.TagBg}" CornerRadius="5" Padding="6,1" Margin="6"
+                            HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="{Binding IsExtracted, Converter={StaticResource BoolToVisible}}">
+                        <TextBlock Text="Extracted" FontSize="10" Foreground="{StaticResource Limbo.Accent}" />
+                    </Border>
+                </Grid>
+                <TextBlock Text="{Binding Name}" Margin="2,8,2,0" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding TileSubtitle}" Margin="2,2,2,2" FontSize="12" Foreground="{StaticResource Limbo.TextFaint}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <Style x:Key="EntryList" TargetType="ListBox" BasedOn="{StaticResource Limbo.TileList}">
+            <Setter Property="ItemTemplate" Value="{StaticResource EntryTileTemplate}" />
+            <Setter Property="ItemsPanel" Value="{StaticResource GridPanel}" />
+            <Setter Property="ItemContainerStyle" Value="{StaticResource Limbo.Tile}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsListView}" Value="True">
+                    <Setter Property="ItemTemplate" Value="{StaticResource EntryRowTemplate}" />
+                    <Setter Property="ItemsPanel" Value="{StaticResource ListPanel}" />
+                    <Setter Property="ItemContainerStyle" Value="{StaticResource Limbo.Row}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- "Open in": favourite app buttons + the main Open button with its ▾ menu (details panel and contents browser). -->
         <DataTemplate x:Key="OpenInPanel">
             <StackPanel>
@@ -242,10 +349,25 @@
             <!-- ============ Sidebar ============ -->
             <Border Background="{StaticResource Limbo.Sidebar}" BorderBrush="{StaticResource Limbo.Border}" BorderThickness="0,0,1,0">
                 <DockPanel Margin="14,20,14,14">
-                    <StackPanel DockPanel.Dock="Top" Margin="10,0,0,26">
+                    <StackPanel DockPanel.Dock="Top" Margin="10,0,0,14">
                         <TextBlock Text="LIMBOFILES" FontSize="22" FontWeight="SemiBold" />
                         <TextBlock Text="Temporary file vault" Foreground="{StaticResource Limbo.TextDim}" Margin="0,2,0,0" />
                     </StackPanel>
+
+                    <!-- Storage location switcher -->
+                    <Button DockPanel.Dock="Top" Style="{StaticResource Limbo.Button}" Margin="0,0,0,22" Padding="10,7" HorizontalContentAlignment="Stretch"
+                            Click="OnLocationMenuClick" AutomationProperties.Name="Storage location"
+                            ToolTip="Storage location — switch to another one, or add one">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Text="&#xE70D;" Style="{StaticResource Limbo.Icon}" FontSize="11" Margin="8,0,0,0" />
+                            <TextBlock DockPanel.Dock="Left" Text="&#xE7B8;" Style="{StaticResource Limbo.Icon}" FontSize="15" Margin="0,0,10,0"
+                                       Foreground="{StaticResource Limbo.IconBrush}" />
+                            <StackPanel>
+                                <TextBlock Text="{Binding ActiveLocationName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding ActiveLocationDetail}" FontSize="11" Foreground="{StaticResource Limbo.TextFaint}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Button>
 
                     <Button DockPanel.Dock="Bottom" Style="{StaticResource Limbo.SidebarButton}" Command="{Binding OpenSessionsCommand}" Margin="0,0,0,12"
                             AutomationProperties.Name="Sessions" ToolTip="Working copies opened in other apps">
@@ -268,7 +390,7 @@
 
                     <TextBlock DockPanel.Dock="Top" Text="LIBRARY" Style="{StaticResource Limbo.SectionLabel}" Margin="10,0,0,8" />
 
-                    <ListBox ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}"
+                    <ListBox DockPanel.Dock="Top" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}"
                              Style="{StaticResource Limbo.SidebarList}" ItemContainerStyle="{StaticResource Limbo.SidebarItem}">
                         <ListBox.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:CategoryViewModel}">
@@ -286,6 +408,41 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+
+                    <!-- Folders on the PC shown directly (e.g. Downloads) — nothing copied -->
+                    <StackPanel Margin="0,18,0,0">
+                        <DockPanel Margin="10,0,0,6">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Limbo.LinkButton}" Command="{Binding AddLinkedFolderCommand}" FontSize="11" Margin="0,0,6,0"
+                                    Content="+ Add" AutomationProperties.Name="Add folder to show" ToolTip="Show a folder from your PC here (e.g. Downloads) — nothing is copied" />
+                            <TextBlock Text="FOLDERS" Style="{StaticResource Limbo.SectionLabel}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Margin="10,0,6,0" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource Limbo.TextFaint}"
+                                   Visibility="{Binding HasLinkedFolders, Converter={StaticResource BoolToCollapsed}}"
+                                   Text="Show a folder like Downloads here, with all its sub-folders — nothing is copied. Use Fetch or + Add." />
+                        <ItemsControl ItemsSource="{Binding LinkedFolders}" Focusable="False" AutomationProperties.Name="Linked folders">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:LinkedFolderViewModel}">
+                                    <Button Style="{StaticResource Limbo.SidebarButton}" Margin="0,0,0,2" CommandParameter="{Binding}" ToolTip="{Binding ToolTip}"
+                                            Command="{Binding DataContext.OpenLinkedFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            AutomationProperties.Name="{Binding Name, StringFormat=Show folder {0}}">
+                                        <Button.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Stop showing this folder" CommandParameter="{Binding}"
+                                                          Command="{Binding PlacementTarget.Tag.RemoveLinkedFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                        <Button.Tag>
+                                            <Binding Path="DataContext" RelativeSource="{RelativeSource AncestorType=Window}" />
+                                        </Button.Tag>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE8B7;" Style="{StaticResource Limbo.Icon}" FontSize="15" Width="28" />
+                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
                 </DockPanel>
             </Border>
 
@@ -301,15 +458,25 @@
                 <!-- Title + import buttons -->
                 <DockPanel Margin="0,0,12,16">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource Limbo.Button}" Command="{Binding OpenQuickMenuCommand}" Margin="0,0,8,0"
+                        <Button Style="{StaticResource Limbo.Button}" Command="{Binding OpenQuickMenuCommand}" Margin="0,0,8,0" Padding="11,8"
                                 AutomationProperties.Name="Quick menu" ToolTip="Quick menu: pinned and recent files (shortcut shown on the button; change it in Settings)">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE945;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
-                                <TextBlock Text="Quick" />
+                                <TextBlock Text="&#xE945;" Style="{StaticResource Limbo.Icon}" />
                                 <Border Background="{StaticResource Limbo.TileArt}" CornerRadius="4" Padding="5,0" Margin="8,0,0,0">
                                     <TextBlock Text="{Binding QuickMenuKeyLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Limbo.TextDim}" />
                                 </Border>
                             </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Limbo.Button}" Command="{Binding FetchCommand}" Margin="0,0,2,0" Padding="12,8" AutomationProperties.Name="Fetch"
+                                ToolTip="Fetch: show everything in your folder (e.g. Downloads) with all its sub-folders — nothing is copied. The arrow picks another folder.">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE896;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                                <TextBlock Text="Fetch" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource Limbo.Button}" Click="OnFetchMenuClick" Margin="0,0,8,0" Padding="7,8"
+                                AutomationProperties.Name="Choose folder to fetch" ToolTip="Choose which folder to show, or add another one">
+                            <TextBlock Text="&#xE70D;" Style="{StaticResource Limbo.Icon}" FontSize="10" />
                         </Button>
                         <Button Style="{StaticResource Limbo.Button}" Command="{Binding ImportFoldersCommand}" Margin="0,0,8,0"
                                 AutomationProperties.Name="Import folder" ToolTip="Copy whole folders into LIMBOFILES, structure preserved">
@@ -433,6 +600,9 @@
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Owner.Name}" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{Binding Summary}" Foreground="{StaticResource Limbo.TextDim}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding LinkedPath, StringFormat=Shown directly from {0} — nothing is copied}" FontSize="11" Margin="0,2,0,0"
+                                           Foreground="{StaticResource Limbo.TextFaint}" TextTrimming="CharacterEllipsis" ToolTip="{Binding LinkedPath}"
+                                           Visibility="{Binding IsLinked, Converter={StaticResource BoolToVisible}}" />
                             </StackPanel>
                         </DockPanel>
 
@@ -448,6 +618,19 @@
                                            Foreground="{StaticResource Limbo.TextFaint}"
                                            Visibility="{Binding IsFiltering, Converter={StaticResource BoolToCollapsed}}" />
                             </Grid>
+                            <Border DockPanel.Dock="Right" Background="{StaticResource Limbo.Card}" BorderBrush="{StaticResource Limbo.Border}"
+                                    BorderThickness="1" CornerRadius="8" Padding="2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Style="{StaticResource Limbo.Segment}" GroupName="ContentsView" ToolTip="Tiles — see the photos inside"
+                                                 AutomationProperties.Name="Tiles inside" IsChecked="{Binding IsListView, Converter={StaticResource InvertBool}}">
+                                        <TextBlock Text="&#xF0E2;" Style="{StaticResource Limbo.Icon}" FontSize="14" />
+                                    </RadioButton>
+                                    <RadioButton Style="{StaticResource Limbo.Segment}" GroupName="ContentsView" ToolTip="List with sizes and dates"
+                                                 AutomationProperties.Name="List inside" IsChecked="{Binding IsListView}">
+                                        <TextBlock Text="&#xEA37;" Style="{StaticResource Limbo.Icon}" FontSize="14" />
+                                    </RadioButton>
+                                </StackPanel>
+                            </Border>
                             <Button DockPanel.Dock="Left" Style="{StaticResource Limbo.SmallButton}" Command="{Binding GoUpCommand}"
                                     Padding="8,5" VerticalAlignment="Center" AutomationProperties.Name="Up one folder" ToolTip="Up one folder (Backspace)">
                                 <TextBlock Text="&#xE74A;" Style="{StaticResource Limbo.Icon}" FontSize="12" />
@@ -508,10 +691,44 @@
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource Limbo.Button}" Command="{Binding SaveSelectedCommand}" Margin="0,0,8,0"
+                                    Visibility="{Binding IsStored, Converter={StaticResource BoolToVisible}}"
                                     AutomationProperties.Name="Save selected" ToolTip="Save the selected files and folders to a folder of your choice (Ctrl+S)">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE74E;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
                                     <TextBlock Text="Save selected…" />
+                                </StackPanel>
+                            </Button>
+                            <!-- Linked folder (e.g. Downloads): the real files -->
+                            <Button Style="{StaticResource Limbo.Button}" Command="{Binding RefreshCommand}" Margin="0,0,8,0"
+                                    Visibility="{Binding IsLinked, Converter={StaticResource BoolToVisible}}"
+                                    AutomationProperties.Name="Fetch folder again" ToolTip="Read the folder again (new, changed and removed files)">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                                    <TextBlock Text="Fetch" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Limbo.Button}" Command="{Binding CopyIntoLimboFilesCommand}" Margin="0,0,8,0"
+                                    Visibility="{Binding IsLinked, Converter={StaticResource BoolToVisible}}"
+                                    AutomationProperties.Name="Keep a copy in LIMBOFILES" ToolTip="Copy the selected files and folders into LIMBOFILES (they also stay in this folder)">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                                    <TextBlock Text="Keep a copy" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Limbo.Button}" Command="{Binding ShowInExplorerCommand}" Margin="0,0,8,0"
+                                    Visibility="{Binding IsLinked, Converter={StaticResource BoolToVisible}}"
+                                    AutomationProperties.Name="Show in Explorer" ToolTip="Show the selected file (or the folder) in File Explorer">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8DA;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                                    <TextBlock Text="Explorer" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Limbo.Button}" Command="{Binding DeleteSelectedCommand}" Margin="0,0,8,0"
+                                    Foreground="{StaticResource Limbo.Danger}" Visibility="{Binding IsLinked, Converter={StaticResource BoolToVisible}}"
+                                    AutomationProperties.Name="Delete from folder" ToolTip="Move the selected files and folders to the Recycle Bin (Delete key, asks first)">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                                    <TextBlock Text="Delete" />
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource Limbo.Button}" Command="{Binding ClearExtractedCommand}" Margin="0,0,8,0"
@@ -525,8 +742,10 @@
                             </Button>
                         </WrapPanel>
 
-                        <!-- Column header -->
-                        <Grid Grid.Row="3" Margin="9,0,21,6">
+                        <!-- Column header (list view) / folder name (tile view) -->
+                        <TextBlock Grid.Row="3" Margin="2,0,21,8" Text="{Binding ListHeader}" Style="{StaticResource Limbo.SectionLabel}" TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding IsListView, Converter={StaticResource BoolToCollapsed}}" />
+                        <Grid Grid.Row="3" Margin="9,0,21,6" Visibility="{Binding IsListView, Converter={StaticResource BoolToVisible}}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="34" />
                                 <ColumnDefinition />
@@ -545,62 +764,8 @@
 
                         <!-- Entries -->
                         <ListBox x:Name="EntryList" PreviewMouseLeftButtonDown="OnDragSourceMouseDown" PreviewMouseMove="OnDragSourceMouseMove" Grid.Row="4" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}"
-                                 SelectionMode="Extended" Style="{StaticResource Limbo.TileList}" ItemContainerStyle="{StaticResource Limbo.Row}"
+                                 SelectionMode="Extended" Style="{StaticResource EntryList}"
                                  SelectionChanged="OnEntrySelectionChanged" AutomationProperties.Name="Contents">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate DataType="{x:Type vm:EntryViewModel}">
-                                    <Grid Background="Transparent" ToolTip="{Binding ToolTip}" MinHeight="26">
-                                        <Grid.InputBindings>
-                                            <MouseBinding Gesture="LeftDoubleClick" CommandParameter="{Binding}"
-                                                          Command="{Binding DataContext.OpenEntryCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" />
-                                        </Grid.InputBindings>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="34" />
-                                            <ColumnDefinition />
-                                            <ColumnDefinition Width="90" />
-                                            <ColumnDefinition Width="80" />
-                                            <ColumnDefinition Width="140" />
-                                            <ColumnDefinition Width="100" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding Glyph}" FontSize="16">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Limbo.Icon}">
-                                                    <Setter Property="Foreground" Value="{StaticResource Limbo.TextDim}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsWarning}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource Limbo.Danger}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                        <Border Width="28" Height="28" HorizontalAlignment="Left" CornerRadius="5">
-                                            <Border.Background>
-                                                <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
-                                            </Border.Background>
-                                        </Border>
-                                        <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
-                                        <TextBlock Grid.Column="2" Text="{Binding SizeText}" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}" />
-                                        <TextBlock Grid.Column="3" Text="{Binding PackedText}" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextFaint}" />
-                                        <TextBlock Grid.Column="4" Text="{Binding ModifiedText}" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}" />
-                                        <TextBlock Grid.Column="5" Text="{Binding StatusText}" VerticalAlignment="Center">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{StaticResource Limbo.TextFaint}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsExtracted}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource Limbo.Accent}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding IsWarning}" Value="True">
-                                                            <Setter Property="Foreground" Value="{StaticResource Limbo.Danger}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
                         </ListBox>
 
                         <TextBlock Grid.Row="4" Text="Reading the contents…" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -661,18 +826,28 @@
                             </UniformGrid>
                             <Button Style="{StaticResource Limbo.Button}" Command="{Binding SaveSelectedCommand}" Margin="0,0,0,8"
                                     HorizontalAlignment="Stretch" AutomationProperties.Name="Save to folder"
+                                    Visibility="{Binding SelectedItem.IsStored, Converter={StaticResource BoolToVisible}, FallbackValue=Visible}"
                                     ToolTip="Save a verified copy to a folder of your choice (Ctrl+S). Afterwards you decide whether LIMBOFILES keeps its copy.">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE74E;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
                                     <TextBlock Text="Save to folder…" />
                                 </StackPanel>
                             </Button>
+                            <Button Style="{StaticResource Limbo.Button}" Command="{Binding KeepCopySelectedCommand}" Margin="0,0,0,8"
+                                    HorizontalAlignment="Stretch" AutomationProperties.Name="Keep a copy in LIMBOFILES"
+                                    Visibility="{Binding SelectedItem.IsLinked, Converter={StaticResource BoolToVisible}, FallbackValue=Collapsed}"
+                                    ToolTip="This file is shown from a folder on your PC. Keep a copy stores it in LIMBOFILES too (the original stays where it is).">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8C8;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                                    <TextBlock Text="Keep a copy in LIMBOFILES" />
+                                </StackPanel>
+                            </Button>
                             <Button Style="{StaticResource Limbo.DangerButton}"
                                     Command="{Binding DeleteSelectedCommand}" HorizontalAlignment="Stretch" AutomationProperties.Name="Delete from LIMBOFILES"
-                                    ToolTip="Permanently delete LIMBOFILES's copy (Delete key)">
+                                    ToolTip="Stored items: permanently delete LIMBOFILES's copy. Files shown from a folder: move them to the Recycle Bin. (Delete key, asks first)">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE74D;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
-                                    <TextBlock Text="Delete from LIMBOFILES" />
+                                    <TextBlock Text="{Binding DeleteSelectedLabel}" />
                                 </StackPanel>
                             </Button>
                         </StackPanel>
@@ -1020,23 +1195,78 @@
                             </StackPanel>
                         </Border>
 
-<!-- Storage location -->
+<!-- Storage locations -->
                         <Border Style="{StaticResource Limbo.Panel}">
                             <StackPanel>
-                                <TextBlock Text="STORAGE LOCATION" Style="{StaticResource Limbo.SectionLabel}" />
-                                <TextBlock Margin="0,6,0,12" TextWrapping="Wrap" Foreground="{StaticResource Limbo.TextDim}"
-                                           Text="Everything LIMBOFILES keeps lives in this one folder — never in Downloads, Desktop or Documents. You don't need to manage it yourself." />
-                                <DockPanel Margin="0,0,0,14">
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource Limbo.Button}" Command="{Binding ShowInExplorerCommand}" Margin="10,0,0,0"
-                                            AutomationProperties.Name="Show in Explorer">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xE8DA;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
-                                            <TextBlock Text="Show in Explorer" />
-                                        </StackPanel>
-                                    </Button>
-                                    <TextBox Text="{Binding StorageRoot, Mode=OneWay}" IsReadOnly="True" VerticalContentAlignment="Center"
-                                             AutomationProperties.Name="Storage folder" MinHeight="34" />
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Style="{StaticResource Limbo.Button}" Command="{Binding Main.NewLocationCommand}" Margin="0,0,8,0"
+                                                AutomationProperties.Name="New storage location" ToolTip="Start a new, empty storage location in a folder you choose">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE710;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                                                <TextBlock Text="New location…" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource Limbo.Button}" Command="{Binding Main.AddExistingLocationCommand}"
+                                                AutomationProperties.Name="Add existing storage location" ToolTip="Add a LIMBOFILES folder that already exists, e.g. on an external drive"
+                                                Content="Add existing…" />
+                                    </StackPanel>
+                                    <TextBlock Text="STORAGE LOCATIONS" Style="{StaticResource Limbo.SectionLabel}" VerticalAlignment="Center" />
                                 </DockPanel>
+                                <TextBlock Margin="0,6,0,12" TextWrapping="Wrap" Foreground="{StaticResource Limbo.TextDim}"
+                                           Text="Everything LIMBOFILES keeps lives in its storage folder — never in Downloads, Desktop or Documents. You can have several (e.g. one per drive or project). One is open at a time; activating another closes the current one (LIMBOFILES restarts) — it stays in this list with all its files. × only removes a location from the list; its folder is never deleted." />
+                                <ItemsControl ItemsSource="{Binding Main.Locations}" Focusable="False" Margin="0,0,0,8" AutomationProperties.Name="Storage locations list">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:LocationViewModel}">
+                                            <Border CornerRadius="8" Padding="10,8" Margin="0,0,0,6" BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="BorderBrush" Value="{StaticResource Limbo.Border}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                <Setter Property="BorderBrush" Value="{StaticResource Limbo.Accent}" />
+                                                                <Setter Property="Background" Value="{StaticResource Limbo.AccentSoft}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <DockPanel>
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                        <Border CornerRadius="5" Padding="7,2" Margin="0,0,8,0" Background="{StaticResource Limbo.Accent}" VerticalAlignment="Center"
+                                                                Visibility="{Binding IsActive, Converter={StaticResource BoolToVisible}}">
+                                                            <TextBlock Text="Open now" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Limbo.Bg}" />
+                                                        </Border>
+                                                        <Button Style="{StaticResource Limbo.PrimaryButton}" Padding="10,5" Margin="0,0,6,0" Content="Activate" CommandParameter="{Binding}"
+                                                                Command="{Binding DataContext.Main.ActivateLocationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                IsEnabled="{Binding CanActivate}" Visibility="{Binding IsActive, Converter={StaticResource BoolToCollapsed}}"
+                                                                AutomationProperties.Name="{Binding Name, StringFormat=Activate {0}}" ToolTip="Open this location (LIMBOFILES restarts)" />
+                                                        <Button Style="{StaticResource Limbo.SmallButton}" Padding="8,5" Margin="0,0,4,0" CommandParameter="{Binding}"
+                                                                Command="{Binding DataContext.Main.ShowLocationFolderCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                IsEnabled="{Binding IsAvailable}" AutomationProperties.Name="{Binding Name, StringFormat=Show {0} in Explorer}" ToolTip="Show in Explorer">
+                                                            <TextBlock Text="&#xE8DA;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                                                        </Button>
+                                                        <Button Style="{StaticResource Limbo.SmallButton}" Padding="8,5" CommandParameter="{Binding}" Foreground="{StaticResource Limbo.Danger}"
+                                                                Command="{Binding DataContext.Main.RemoveLocationCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                Visibility="{Binding CanRemove, Converter={StaticResource BoolToVisible}}"
+                                                                AutomationProperties.Name="{Binding Name, StringFormat=Remove {0} from the list}" ToolTip="Remove from the list (the folder stays on disk)">
+                                                            <TextBlock Text="&#xE711;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                                                        </Button>
+                                                    </StackPanel>
+                                                    <TextBlock Text="&#xE7B8;" Style="{StaticResource Limbo.Icon}" FontSize="18" Margin="0,0,12,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.IconBrush}" />
+                                                    <StackPanel>
+                                                        <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MinHeight="28" Padding="6,2" FontWeight="SemiBold" KeyDown="OnDefaultTypesKeyDown"
+                                                                 HorizontalAlignment="Left" MinWidth="200" AutomationProperties.Name="{Binding Path, StringFormat=Name of location {0}}"
+                                                                 ToolTip="Name of this storage location (Enter to save)" />
+                                                        <TextBlock FontSize="11" Foreground="{StaticResource Limbo.TextFaint}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" ToolTip="{Binding Path}">
+                                                            <Run Text="{Binding Detail, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding Path, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="THIS LOCATION" Style="{StaticResource Limbo.SectionLabel}" Margin="0,8,0,8" />
                                 <ItemsControl ItemsSource="{Binding StorageRows}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate DataType="{x:Type vm:InfoRow}">
@@ -1051,8 +1281,6 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <TextBlock Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Limbo.TextFaint}" TextWrapping="Wrap"
-                                           Text="Moving LIMBOFILES to another drive comes in a later step." />
                                 <DockPanel Margin="0,16,0,0">
                                     <Button DockPanel.Dock="Right" Style="{StaticResource Limbo.DangerButton}" Command="{Binding Main.EmptyLimboFilesCommand}"
                                             Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Empty LIMBOFILES">
@@ -1067,7 +1295,53 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Appearance & saving -->
+                        <!-- Folders shown directly (Fetch) -->
+                        <Border Style="{StaticResource Limbo.Panel}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource Limbo.Button}" Command="{Binding Main.AddLinkedFolderCommand}"
+                                            AutomationProperties.Name="Add a folder to show">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE710;" Style="{StaticResource Limbo.Icon}" Margin="0,0,8,0" />
+                                            <TextBlock Text="Add folder…" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock Text="FOLDERS (FETCH)" Style="{StaticResource Limbo.SectionLabel}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock Margin="0,6,0,12" TextWrapping="Wrap" Foreground="{StaticResource Limbo.TextDim}"
+                                           Text="Folders from your PC that LIMBOFILES shows directly — like Downloads — with every file and sub-folder. Nothing is copied: you see, preview and open the real files, and Fetch reads the folder again. Delete in such a folder sends the real files to the Recycle Bin (after asking). “Keep a copy” stores selected files in LIMBOFILES too. Each storage location has its own list." />
+                                <TextBlock Margin="0,0,0,8" TextWrapping="Wrap" Foreground="{StaticResource Limbo.TextFaint}"
+                                           Visibility="{Binding Main.HasLinkedFolders, Converter={StaticResource BoolToCollapsed}}"
+                                           Text="No folders yet. Use “Add folder…”, or press Fetch at the top." />
+                                <ItemsControl ItemsSource="{Binding Main.LinkedFolders}" Focusable="False" AutomationProperties.Name="Linked folders list">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:LinkedFolderViewModel}">
+                                            <Border BorderBrush="{StaticResource Limbo.Border}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,6">
+                                                <DockPanel>
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                        <Button Style="{StaticResource Limbo.Button}" Padding="10,5" Margin="0,0,6,0" Content="Show" CommandParameter="{Binding}"
+                                                                Command="{Binding DataContext.Main.OpenLinkedFolderCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                AutomationProperties.Name="{Binding Name, StringFormat=Show {0}}" />
+                                                        <Button Style="{StaticResource Limbo.SmallButton}" Padding="8,5" CommandParameter="{Binding}" Foreground="{StaticResource Limbo.Danger}"
+                                                                Command="{Binding DataContext.Main.RemoveLinkedFolderCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                AutomationProperties.Name="{Binding Name, StringFormat=Stop showing {0}}" ToolTip="Stop showing this folder (it isn't changed)">
+                                                            <TextBlock Text="&#xE711;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                                                        </Button>
+                                                    </StackPanel>
+                                                    <TextBlock Text="&#xE8B7;" Style="{StaticResource Limbo.Icon}" FontSize="18" Margin="0,0,12,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.IconBrush}" />
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                        <TextBlock Text="{Binding Path}" FontSize="11" Foreground="{StaticResource Limbo.TextFaint}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+<!-- Appearance & saving -->
                         <Border Style="{StaticResource Limbo.Panel}">
                             <StackPanel>
                                 <TextBlock Text="APPEARANCE" Style="{StaticResource Limbo.SectionLabel}" />

@@ -136,6 +136,18 @@ public sealed class SessionRepository(LimboDatabase db)
         return reader.Read() ? new AppPreference(reader.GetString(0), reader.GetString(1), reader.GetString(2)) : null;
     }
 
+    /// <summary>Every LIMBOFILES default app (one per file type).</summary>
+    public IReadOnlyList<AppPreference> GetAllPreferences()
+    {
+        using var connection = db.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT extension, app_path, app_name FROM app_preferences ORDER BY extension";
+        using var reader = command.ExecuteReader();
+        var list = new List<AppPreference>();
+        while (reader.Read()) list.Add(new AppPreference(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+        return list;
+    }
+
     public void SetPreference(string extension, string? appPath, string? appName)
     {
         using var connection = db.Open();

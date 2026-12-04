@@ -12,6 +12,8 @@ public interface IDialogs
     LimboFiles.Core.Services.RemovalPlan? ShowEmpty(EmptyRequest request);
     void ShowCompare(CompareSource left, CompareSource right);
     string? PickProgram(string title);
+    /// <summary>Clearly labelled choices; returns the chosen index or null when cancelled.</summary>
+    int? Choose(string title, string message, IReadOnlyList<Choice> choices);
     bool Confirm(string title, string message, bool destructive = false);
     void ShowInfo(string title, string message);
     void ShowWarning(string title, string message);
@@ -54,6 +56,12 @@ internal sealed class WpfDialogs : IDialogs
     {
         var window = new EmptyWindow(request) { Owner = Owner };
         return window.ShowDialog() == true ? window.Chosen : null;
+    }
+
+    public int? Choose(string title, string message, IReadOnlyList<Choice> choices)
+    {
+        var window = new ChoiceWindow(title, message, choices) { Owner = Owner };
+        return window.ShowDialog() == true ? window.Selected : null;
     }
 
     public string? PickProgram(string title)

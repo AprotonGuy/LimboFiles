@@ -15,6 +15,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // Coming back to LIMBOFILES picks up what changed in shown folders (e.g. a new download).
+        Activated += (_, _) => ViewModel?.OnWindowActivated();
         SourceInitialized += (_, _) =>
         {
             _globalHotkey = new GlobalHotkey(this, OnGlobalHotkeyPressed);
@@ -209,8 +211,11 @@ public partial class MainWindow : Window
             case Key.Space:
                 if (contents.PreviewEntryCommand.CanExecute(null)) contents.PreviewEntryCommand.Execute(null);
                 return true;
-            case Key.Delete:
-                return true; // never delete the whole archive from inside the browser
+            case Key.Delete when mods == ModifierKeys.None && !typing:
+                // In a linked folder (e.g. Downloads) Delete sends the selected files to the Recycle Bin (asks first);
+                // inside a stored archive/folder it never deletes anything.
+                if (contents.IsLinked && contents.DeleteSelectedCommand.CanExecute(null)) contents.DeleteSelectedCommand.Execute(null);
+                return true;
             default:
                 return false;
         }
@@ -459,6 +464,55 @@ public partial class MainWindow : Window
         if (e.Key != Key.Enter || sender is not TextBox box) return;
         box.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
         e.Handled = true;
+    }
+
+    // ===================== Storage location switcher (sidebar) =====================
+
+    private void OnLocationMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || sender is not FrameworkElement button) return;
+        if (vm.Locations.Count == 0) vm.RefreshLocations(); // otherwise keep the counts that are already loaded
+        var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, MinWidth = button.ActualWidth };
+        foreach (var location in vm.Locations)
+        {
+            menu.Items.Add(new MenuItem
+            {
+                Header = $"{location.Name}   ({location.ShortDetail})",
+                IsChecked = location.IsActive,
+                IsEnabled = location.IsActive || location.IsAvailable,
+                Command = location.IsActive ? null : vm.ActivateLocationCommand,
+                CommandParameter = location,
+                ToolTip = location.Path,
+            });
+        }
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Header = "New location…", Command = vm.NewLocationCommand });
+        menu.Items.Add(new MenuItem { Header = "Add existing…", Command = vm.AddExistingLocationCommand });
+        menu.Items.Add(new MenuItem { Header = "Manage storage locations…", Command = vm.OpenSettingsCommand });
+        menu.IsOpen = true;
+    }
+
+    // ===================== Fetch arrow: which folder to show =====================
+
+    private void OnFetchMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || sender is not FrameworkElement button) return;
+        var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var folder in vm.LinkedFolders)
+        {
+            menu.Items.Add(new MenuItem
+            {
+                Header = folder.Name,
+                ToolTip = folder.ToolTip,
+                IsEnabled = folder.Exists,
+                Command = vm.OpenLinkedFolderCommand,
+                CommandParameter = folder,
+            });
+        }
+        if (vm.LinkedFolders.Count > 0) menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Header = "Choose another folder…", Command = vm.AddLinkedFolderCommand });
+        menu.Items.Add(new MenuItem { Header = "Manage folders…", Command = vm.OpenSettingsCommand });
+        menu.IsOpen = true;
     }
 
     // ===================== Drag-out =====================

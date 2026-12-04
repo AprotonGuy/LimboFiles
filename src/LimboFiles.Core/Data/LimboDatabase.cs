@@ -5,7 +5,7 @@ namespace LimboFiles.Core.Data;
 /// <summary>SQLite metadata store. Schema changes are applied through <see cref="Migrate"/>.</summary>
 public sealed class LimboDatabase
 {
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
 
     private readonly string _connectionString;
 
@@ -80,6 +80,14 @@ public sealed class LimboDatabase
             using var tx = connection.BeginTransaction();
             Execute(connection, Schema.V5, tx);
             Execute(connection, "PRAGMA user_version = 5;", tx);
+            tx.Commit();
+        }
+
+        if (version < 6)
+        {
+            using var tx = connection.BeginTransaction();
+            Execute(connection, Schema.V6, tx);
+            Execute(connection, "PRAGMA user_version = 6;", tx);
             tx.Commit();
         }
     }
@@ -216,6 +224,22 @@ public sealed class LimboDatabase
               app_name   TEXT NOT NULL,
               sort_order INTEGER NOT NULL
             );
+            """;
+
+        /// <summary>
+        /// v6: was used by the copying inbox "Fetch" of 0.2.0 (never released). Unused since linked folders replaced it;
+        /// kept so databases already upgraded to v6 stay valid.
+        /// </summary>
+        public const string V6 = """
+            CREATE TABLE inbox_files (
+              rel_path     TEXT PRIMARY KEY COLLATE NOCASE,
+              is_folder    INTEGER NOT NULL,
+              size_bytes   INTEGER NOT NULL,
+              modified_utc TEXT NOT NULL,
+              item_id      TEXT,
+              fetched_utc  TEXT NOT NULL
+            );
+            CREATE INDEX ix_inbox_item ON inbox_files(item_id);
             """;
     }
 }

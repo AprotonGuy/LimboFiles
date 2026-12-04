@@ -8,7 +8,7 @@
     <StackPanel Margin="22,18,22,18">
         <TextBlock Text="Empty LIMBOFILES" FontSize="17" FontWeight="SemiBold" />
         <TextBlock Margin="0,6,0,14" TextWrapping="Wrap" Foreground="{StaticResource Limbo.TextDim}"
-                   Text="Permanently deletes what LIMBOFILES stores. Files outside LIMBOFILES — including the places you imported from or saved to — are never touched." />
+                   Text="Permanently deletes what LIMBOFILES stores. Files outside LIMBOFILES — the places you imported from or saved to, and folders shown under FOLDERS (like Downloads) — are never touched." />
 
         <Border Style="{StaticResource Limbo.Panel}" Margin="0,0,0,10">
             <StackPanel>

@@ -63,7 +63,7 @@ public class FavouriteAppsTests
     public void Older_vaults_get_the_favourites_table_on_upgrade()
     {
         using var env = new TestEnv();
-        Assert.Equal(LimboDatabase.CurrentSchemaVersion, 5);
+        Assert.True(LimboDatabase.CurrentSchemaVersion >= 5);
         env.Vault.Sessions.AddFavourite(Blender, "Blender");
         Assert.Single(env.Reopen().Sessions.GetFavourites());
     }

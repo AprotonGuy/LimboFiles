@@ -22,8 +22,16 @@ public sealed record VaultItem(
     IndexState IndexState = IndexState.None,
     string? IndexError = null)
 {
-    public bool IsBrowsable => Kind == ItemKind.Folder || IsArchive;
-    public long TotalStoredBytes => SizeBytes + ExtractedBytes;
+    public bool IsBrowsable => Kind is ItemKind.Folder or ItemKind.Linked || IsArchive || IsLinkedArchive;
+
+    /// <summary>A zip/7z/rar… shown from e.g. Downloads. Opening it takes a copy of just that archive into LIMBOFILES first.</summary>
+    public bool IsLinkedArchive => Kind == ItemKind.LinkedFile && Category == FileCategory.Archive;
+
+    /// <summary>Shown from a folder on the PC (e.g. Downloads) where it is — not stored in LIMBOFILES.</summary>
+    public bool IsLinked => Kind is ItemKind.Linked or ItemKind.LinkedFile;
+
+    /// <summary>Bytes LIMBOFILES itself uses for this item (nothing for linked files and folders).</summary>
+    public long TotalStoredBytes => IsLinked ? 0 : SizeBytes + ExtractedBytes;
 }
 
 /// <summary>

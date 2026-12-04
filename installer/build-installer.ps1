@@ -36,7 +36,7 @@ Copy-Item (Join-Path $PSScriptRoot 'Install LIMBOFILES.cmd') $package
 Copy-Item (Join-Path $PSScriptRoot 'README-INSTALL.txt') $package
 Copy-Item (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $package
 
-$version = (Get-Item (Join-Path $appDir 'LIMBOFILES.exe')).VersionInfo.ProductVersion
+$version = (Get-Item (Join-Path $appDir 'LIMBOFILES.exe')).VersionInfo.ProductVersion -replace '\+.*$', ''   # drop the git commit suffix (e.g. 0.2.0+cda71d9…)
 Set-Content -Path (Join-Path $package 'version.txt') -Value $version -Encoding UTF8
 
 $zip = Join-Path $OutDir "LIMBOFILES-Setup-$($version -replace '[^0-9A-Za-z.\-]','_').zip"

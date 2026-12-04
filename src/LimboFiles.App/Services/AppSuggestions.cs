@@ -16,7 +16,7 @@ public sealed record SuggestedApp(string Name, string ExePath, ImageSource? Icon
 /// </summary>
 public static class AppSuggestions
 {
-    private const int MaxSuggestions = 8;
+    private const int MaxSuggestions = 6; // two rows in the details panel; the arrow menu's "Other app…" has the full list
     private static readonly ConcurrentDictionary<string, IReadOnlyList<SuggestedApp>> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Computed on an STA thread (the shell's association objects expect one); icons come back frozen.</summary>
