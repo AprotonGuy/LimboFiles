@@ -26,6 +26,27 @@ public partial class App : Application
 
     public static new App Current => (App)Application.Current;
 
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);
+
+    /// <summary>
+    /// Tells Explorer that LIMBOFILES.exe may have a new icon. Explorer otherwise keeps showing the icon it cached for
+    /// this path — after the logo change that was the old "L". Cheap; runs on each start.
+    /// </summary>
+    private static void RefreshShellIcon()
+    {
+        try
+        {
+            const int SHCNE_UPDATEITEM = 0x00002000;
+            const uint SHCNF_PATHW = 0x0005, SHCNF_FLUSHNOWAIT = 0x3000;
+            if (Environment.ProcessPath is { } exe) SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, exe, IntPtr.Zero);
+        }
+        catch (Exception)
+        {
+            // Cosmetic only.
+        }
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         // One LIMBOFILES at a time, so two processes never write the vault simultaneously.
@@ -46,6 +67,7 @@ public partial class App : Application
             return;
         }
 
+        RefreshShellIcon();
         base.OnStartup(e);
 
         // The storage location to open: the active one from the list (Settings → Storage locations).
@@ -90,12 +112,19 @@ public partial class App : Application
         ThemeManager.Apply(this, vault.Settings.Load().Theme);
         ThemeManager.PrepareThumbnailCache(paths, _log);
 
+        ApplyFirstRunStartWithWindows();
         _viewModel = new MainViewModel(vault, new WpfDialogs(), _log);
         _viewModel.AttachLocations(locations, location.Id, locationNotice);
         var window = new MainWindow { DataContext = _viewModel };
         MainWindow = window;
 
-        _tray = new TrayIcon(ShowMainWindow, () => ((MainWindow)MainWindow).ShowQuickMenuFromOutside(), ExitApplication);
+        _tray = new TrayIcon(new TrayActions(
+            Open: ShowMainWindow,
+            QuickMenu: ShowQuickMenu,
+            Exit: ExitApplication,
+            QuickMenuShortcut: () => _viewModel?.Settings.GlobalHotkey,
+            IsStartWithWindows: SafeIsStartWithWindows,
+            SetStartWithWindows: SetStartWithWindows));
         var startInTray = e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
         UpdateTrayVisibility(startInTray);
         _viewModel.SettingsChanged += (_, _) => UpdateTrayVisibility(false);
@@ -139,6 +168,80 @@ public partial class App : Application
         window.Topmost = true;
         window.Topmost = false;
         UpdateTrayVisibility(false);
+    }
+
+    // ===================== Floating quick menu =====================
+
+    private QuickMenuWindow? _quickMenu;
+
+    private QuickMenuWindow? QuickMenu
+    {
+        get
+        {
+            if (_quickMenu is null && _viewModel is not null) _quickMenu = new QuickMenuWindow(_viewModel);
+            return _quickMenu;
+        }
+    }
+
+    /// <summary>Tray click: open the floating quick menu over whatever program is in front.</summary>
+    public void ShowQuickMenu() => QuickMenu?.ShowMenu();
+
+    /// <summary>System-wide shortcut: open the floating quick menu, or close it when it is already open.</summary>
+    public void ToggleQuickMenu() => QuickMenu?.Toggle();
+
+    // ===================== Start with Windows =====================
+
+    private const string AppKey = @"Software\LIMBOFILES";
+    private const string StartWithWindowsOfferedValue = "StartWithWindowsOffered";
+
+    /// <summary>
+    /// "Start with Windows" is on by default: the first time LIMBOFILES runs for this Windows user it adds itself
+    /// (hidden, in the tray). Done once — if the user switches it off later, it stays off.
+    /// Never in test mode (LIMBOFILES_VAULT_ROOT), so test runs don't touch the real start-up list.
+    /// </summary>
+    private void ApplyFirstRunStartWithWindows()
+    {
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(VaultPaths.RootOverrideVariable))) return;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(AppKey);
+            if (key.GetValue(StartWithWindowsOfferedValue) is not null) return;
+            StartWithWindows.Set(true);
+            key.SetValue(StartWithWindowsOfferedValue, 1, Microsoft.Win32.RegistryValueKind.DWord);
+            _log.Info("Start with Windows switched on (first run default).");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Couldn't switch on Start with Windows: {ex.Message}");
+        }
+    }
+
+    private static bool SafeIsStartWithWindows()
+    {
+        try
+        {
+            return StartWithWindows.IsEnabled();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void SetStartWithWindows(bool enabled)
+    {
+        if (_viewModel is null) return;
+        try
+        {
+            StartWithWindows.Set(enabled);
+            // Starting hidden only makes sense when closing the window keeps LIMBOFILES in the tray.
+            if (enabled && !_viewModel.Settings.KeepRunningInTray) _viewModel.UpdateSettings(s => s with { KeepRunningInTray = true });
+            _viewModel.StatusMessage = enabled ? "LIMBOFILES now starts with Windows (in the tray)." : "LIMBOFILES no longer starts with Windows.";
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = $"Couldn't change the Windows start-up setting: {ex.Message}";
+        }
     }
 
     public void ExitApplication()

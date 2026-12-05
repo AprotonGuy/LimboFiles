@@ -35,6 +35,7 @@ public partial class CompareWindow : Window
     public CompareWindow(CompareSource left, CompareSource right)
     {
         InitializeComponent();
+        Controls.LogoTitleBar.Apply(this);
         _left = left;
         _right = right;
         ApplyBackground();

@@ -18,7 +18,7 @@ public static class ThemeManager
     public static bool IsLight { get; private set; }
 
     /// <summary>Background that transparent images are flattened onto for thumbnails (matches Limbo.TileArt).</summary>
-    public static Color TileBackground { get; private set; } = Color.FromRgb(0x14, 0x08, 0x1A);
+    public static Color TileBackground { get; private set; } = Color.FromRgb(0x2C, 0x2C, 0x2F);
 
     /// <summary>True when Windows is set to light mode for apps (used by "Match Windows").</summary>
     public static bool WindowsUsesLightTheme()
@@ -54,17 +54,17 @@ public static class ThemeManager
 #pragma warning restore WPF0001
 
         // Accent text/fills tuned for light surfaces (the dark values in App.xaml are too pale here).
-        SetBrush(app, "AccentFillColorDefaultBrush", "#446077");
-        SetBrush(app, "AccentFillColorSecondaryBrush", "#E6446077");
-        SetBrush(app, "AccentFillColorTertiaryBrush", "#CC446077");
-        SetBrush(app, "AccentFillColorDisabledBrush", "#5C9DB6BC");
-        SetBrush(app, "AccentTextFillColorPrimaryBrush", "#2E3850");
-        SetBrush(app, "AccentTextFillColorSecondaryBrush", "#2E3850");
-        SetBrush(app, "AccentTextFillColorTertiaryBrush", "#446077");
+        SetBrush(app, "AccentFillColorDefaultBrush", "#2F6FDB");
+        SetBrush(app, "AccentFillColorSecondaryBrush", "#E62F6FDB");
+        SetBrush(app, "AccentFillColorTertiaryBrush", "#CC2F6FDB");
+        SetBrush(app, "AccentFillColorDisabledBrush", "#5CB4B4BA");
+        SetBrush(app, "AccentTextFillColorPrimaryBrush", "#1F5BBF");
+        SetBrush(app, "AccentTextFillColorSecondaryBrush", "#1F5BBF");
+        SetBrush(app, "AccentTextFillColorTertiaryBrush", "#2F6FDB");
         SetBrush(app, "TextOnAccentFillColorPrimaryBrush", "#FFFFFF");
         SetBrush(app, "TextOnAccentFillColorSecondaryBrush", "#FFFFFF");
-        SetBrush(app, "SystemFillColorAttentionBrush", "#446077");
-        TileBackground = Color.FromRgb(0xDD, 0xE8, 0xE7);
+        SetBrush(app, "SystemFillColorAttentionBrush", "#2F6FDB");
+        TileBackground = Color.FromRgb(0xE4, 0xE4, 0xE7);
     }
 
     private static void SetBrush(Application app, string key, string color)
@@ -81,7 +81,7 @@ public static class ThemeManager
     public static void PrepareThumbnailCache(VaultPaths paths, ILimboLog log)
     {
         var marker = Path.Combine(paths.ThumbsDir, "theme.txt");
-        var wanted = IsLight ? "light" : "dark";
+        var wanted = IsLight ? "light-v3" : "dark-v3"; // v3 = grey/blue redesign: tiles changed colour
         try
         {
             var current = File.Exists(marker) ? File.ReadAllText(marker).Trim() : "dark";

@@ -22,6 +22,8 @@
     <app:NullToVisibilityConverter x:Key="NullToVisible" />
     <app:NullToVisibilityConverter x:Key="NotNullToVisible" Invert="True" />
     <app:InvertBoolConverter x:Key="InvertBool" />
+    <app:FolderColorConverter x:Key="FolderColor" />
+    <app:ImageToPaletteConverter x:Key="ImageToPalette" />
 
     <!-- Text -->
     <Style x:Key="Limbo.SectionLabel" TargetType="TextBlock">
@@ -48,7 +50,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" CornerRadius="8"
+                    <Border x:Name="Bd" CornerRadius="6"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}">
@@ -92,6 +94,34 @@
         <Setter Property="FontSize" Value="12" />
     </Style>
 
+    <!-- Flat square icon button (toolbars, sidebar header) -->
+    <Style x:Key="Limbo.IconButton" TargetType="Button">
+        <Setter Property="Foreground" Value="{StaticResource Limbo.TextDim}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Width" Value="30" />
+        <Setter Property="Height" Value="30" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" CornerRadius="6" Background="Transparent">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.CardHover}" />
+                            <Setter Property="Foreground" Value="{StaticResource Limbo.Text}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.35" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="Limbo.LinkButton" TargetType="Button">
         <Setter Property="Foreground" Value="{StaticResource Limbo.TextDim}" />
         <Setter Property="Cursor" Value="Hand" />
@@ -132,12 +162,12 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" CornerRadius="8" Padding="10,8" Background="Transparent">
+                    <Border x:Name="Bd" CornerRadius="6" Padding="8,6" Background="Transparent">
                         <ContentPresenter HorizontalAlignment="Left" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.Card}" />
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.CardHover}" />
                             <Setter Property="Foreground" Value="{StaticResource Limbo.Text}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -159,19 +189,19 @@
     </Style>
 
     <Style x:Key="Limbo.SidebarItem" TargetType="ListBoxItem">
-        <Setter Property="Foreground" Value="{StaticResource Limbo.TextDim}" />
-        <Setter Property="Margin" Value="0,0,0,2" />
+        <Setter Property="Foreground" Value="{StaticResource Limbo.Text}" />
+        <Setter Property="Margin" Value="0,0,0,1" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Bd" CornerRadius="8" Padding="10,8" Background="Transparent">
+                    <Border x:Name="Bd" CornerRadius="6" Padding="8,6" Background="Transparent">
                         <ContentPresenter />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.Card}" />
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.CardHover}" />
                             <Setter Property="Foreground" Value="{StaticResource Limbo.Text}" />
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
@@ -247,7 +277,7 @@
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.AccentSoft}" />
-                            <Setter Property="Foreground" Value="{StaticResource Limbo.Accent}" />
+                            <Setter Property="Foreground" Value="{StaticResource Limbo.Text}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -255,29 +285,47 @@
         </Setter>
     </Style>
 
+    <!-- Tile container: no card of its own. The tile template draws the outline around the thumbnail
+         (grey on hover, blue when selected) using the Limbo.ThumbFrame style below. -->
     <Style x:Key="Limbo.Tile" TargetType="ListBoxItem">
-        <Setter Property="Margin" Value="0,0,12,12" />
+        <Setter Property="Margin" Value="0,0,14,14" />
         <Setter Property="Foreground" Value="{StaticResource Limbo.Text}" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Bd" CornerRadius="12" Padding="8" BorderThickness="1"
-                            Background="{StaticResource Limbo.Card}" BorderBrush="{StaticResource Limbo.Border}">
+                    <Border Background="Transparent">
                         <ContentPresenter />
                     </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.CardHover}" />
-                        </Trigger>
-                        <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.AccentSoft}" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Limbo.Accent}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <!-- Outline around a tile's thumbnail: follows the hover/selection of the ListBoxItem it sits in. -->
+    <Style x:Key="Limbo.ThumbFrame" TargetType="Border">
+        <Setter Property="CornerRadius" Value="9" />
+        <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="Padding" Value="2" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="BorderBrush" Value="{StaticResource Limbo.BorderStrong}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="BorderBrush" Value="{StaticResource Limbo.Accent}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Only visible while the mouse is over the tile (e.g. the "Drag out" hint) -->
+    <Style x:Key="Limbo.HoverOnly" TargetType="FrameworkElement">
+        <Setter Property="Visibility" Value="Collapsed" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <!-- Small status badge (e.g. "Pending delete") -->

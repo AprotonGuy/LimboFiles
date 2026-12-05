@@ -14,7 +14,13 @@ public enum AppTheme { Dark, Light, System }
 /// <summary>User preferences, stored as JSON in LIMBOFILES\Settings\settings.json.</summary>
 public sealed record LimboSettings
 {
-    public int Version { get; init; } = 1;
+    /// <summary>Settings format. 2 (v0.2.6): background quick menu on by default — see <see cref="SettingsStore.Migrate"/>.</summary>
+    public const int CurrentVersion = 2;
+
+    /// <summary>Default system-wide shortcut for the floating quick menu.</summary>
+    public const string DefaultGlobalHotkey = "Ctrl+Alt+L";
+
+    public int Version { get; init; } = CurrentVersion;
 
     /// <summary>What a plain drag-and-drop does (Shift always does the other one).</summary>
     public ImportMode DefaultDropMode { get; init; } = ImportMode.Copy;
@@ -22,8 +28,8 @@ public sealed record LimboSettings
     /// <summary>Key that opens the quick menu inside LIMBOFILES, e.g. "Q" or "Ctrl+Space".</summary>
     public string QuickMenuKey { get; init; } = "Q";
 
-    /// <summary>Optional system-wide shortcut that brings LIMBOFILES forward with the quick menu open (null = off).</summary>
-    public string? GlobalHotkey { get; init; }
+    /// <summary>System-wide shortcut that opens the floating quick menu over any program (null = off).</summary>
+    public string? GlobalHotkey { get; init; } = DefaultGlobalHotkey;
 
     /// <summary>Automatic cleanup is OFF by default and never touches pinned items.</summary>
     public bool AutoCleanupEnabled { get; init; }
@@ -33,8 +39,8 @@ public sealed record LimboSettings
     /// <summary>When true (default) LIMBOFILES lists what it would delete and asks first.</summary>
     public bool AutoCleanupAsk { get; init; } = true;
 
-    /// <summary>Closing the window keeps LIMBOFILES running in the notification area (off by default).</summary>
-    public bool KeepRunningInTray { get; init; }
+    /// <summary>Closing the window keeps LIMBOFILES running in the notification area, so the shortcut keeps working (on by default).</summary>
+    public bool KeepRunningInTray { get; init; } = true;
 
     public AppTheme Theme { get; init; } = AppTheme.Dark;
 
@@ -42,6 +48,13 @@ public sealed record LimboSettings
 
     /// <summary>Inside zips and folders: list rows instead of tiles with large photo previews (tiles by default).</summary>
     public bool ContentsListView { get; init; }
+
+    /// <summary>Width of the tiles in pixels (the size slider above the tiles), 120–300.</summary>
+    public int TileSize { get; init; } = DefaultTileSize;
+
+    public const int DefaultTileSize = 176;
+    public const int MinTileSize = 120;
+    public const int MaxTileSize = 300;
 
     public ItemSort Sort { get; init; } = ItemSort.NewestFirst;
 
@@ -81,7 +94,7 @@ public sealed class SettingsStore(VaultPaths paths, ILimboLog log)
             {
                 if (!File.Exists(paths.SettingsPath)) return new LimboSettings();
                 var settings = JsonSerializer.Deserialize<LimboSettings>(File.ReadAllText(paths.SettingsPath), Json);
-                return Normalize(settings ?? new LimboSettings());
+                return Normalize(Migrate(settings ?? new LimboSettings()));
             }
             catch (Exception ex)
             {
@@ -111,9 +124,29 @@ public sealed class SettingsStore(VaultPaths paths, ILimboLog log)
         }
     }
 
+    /// <summary>
+    /// Brings settings saved by an older LIMBOFILES up to date. Version 1 → 2: the background quick menu became the
+    /// default, so the tray and the shortcut are switched on (an existing custom shortcut is kept). After that the
+    /// user's own choices are left alone — switching the shortcut off stays off.
+    /// </summary>
+    internal static LimboSettings Migrate(LimboSettings s)
+    {
+        if (s.Version < 2)
+        {
+            s = s with
+            {
+                KeepRunningInTray = true,
+                GlobalHotkey = string.IsNullOrWhiteSpace(s.GlobalHotkey) ? LimboSettings.DefaultGlobalHotkey : s.GlobalHotkey,
+                Version = 2,
+            };
+        }
+        return s;
+    }
+
     private static LimboSettings Normalize(LimboSettings s) => s with
     {
         AutoCleanupDays = Math.Clamp(s.AutoCleanupDays, 1, 3650),
+        TileSize = Math.Clamp(s.TileSize, LimboSettings.MinTileSize, LimboSettings.MaxTileSize),
         QuickMenuKey = string.IsNullOrWhiteSpace(s.QuickMenuKey) ? "Q" : s.QuickMenuKey.Trim(),
         GlobalHotkey = string.IsNullOrWhiteSpace(s.GlobalHotkey) ? null : s.GlobalHotkey.Trim(),
     };

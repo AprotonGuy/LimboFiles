@@ -10,6 +10,7 @@ LIMBOFILES bundles these libraries. All are used unmodified.
 | SharpCompress | 0.50.12 | MIT | ZIP / 7Z / RAR / TAR / GZ reading |
 | SharpVectors.Wpf | 1.8.6 | BSD-3-Clause | SVG rendering |
 | WpfAnimatedGif | 2.0.2 | Apache-2.0 | Animated GIF playback |
+| AvalonEdit | 6.3.0.90 | MIT | Code preview (read-only text view; colours are LIMBOFILES' own) |
 | Microsoft.Web.WebView2 | 1.0.4078.44 | BSD-3-Clause (Microsoft) | Hosting the 3D viewer (uses the WebView2 Runtime that ships with Windows) |
 | three.js | 0.170.0 | MIT (`src/LimboFiles.App/Viewer3D/vendor/THREE-LICENSE.txt`) | 3D viewer: rendering, controls, GLTF/OBJ/MTL/STL/FBX/Draco loaders |
 | Draco decoder (part of three.js examples) | — | Apache-2.0 | Compressed glTF meshes |

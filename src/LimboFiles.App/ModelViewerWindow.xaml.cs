@@ -37,6 +37,7 @@ public partial class ModelViewerWindow : Window
     public ModelViewerWindow(IReadOnlyList<ModelItem> models, int index, ModelViewerOptions options)
     {
         InitializeComponent();
+        Controls.LogoTitleBar.Apply(this);
         _models = models;
         _index = Math.Clamp(index, 0, Math.Max(0, models.Count - 1));
         _options = options;

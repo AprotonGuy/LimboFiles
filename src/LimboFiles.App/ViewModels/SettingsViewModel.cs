@@ -23,7 +23,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var s = main.Settings;
         _quickMenuKeyText = s.QuickMenuKey;
         _globalHotkeyEnabled = s.GlobalHotkey is not null;
-        _globalHotkeyText = s.GlobalHotkey ?? "Ctrl+Shift+Space";
+        _globalHotkeyText = s.GlobalHotkey ?? LimboFiles.Core.Settings.LimboSettings.DefaultGlobalHotkey;
         _autoCleanupEnabled = s.AutoCleanupEnabled;
         _autoCleanupDays = s.AutoCleanupDays;
         _autoCleanupAsk = s.AutoCleanupAsk;

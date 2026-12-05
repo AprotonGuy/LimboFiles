@@ -18,7 +18,7 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
     {
         get
         {
-            if (!_thumbnailRequested && thumbnailLoader is not null && CanPreview && !IsModel && ViewerFormats.KindOf(Extension) != ViewerKind.Eps)
+            if (!_thumbnailRequested && thumbnailLoader is not null && CanPreview && !IsModel && ViewerFormats.KindOf(Extension) is not (ViewerKind.Eps or ViewerKind.Code))
             {
                 _thumbnailRequested = true;
                 _ = LoadThumbnailAsync(thumbnailLoader);
@@ -77,7 +77,13 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
 
     /// <summary>Files the built-in viewer handles (images, GIF, SVG, PDF/AI), small enough to read for a preview.</summary>
     public bool CanPreview => !IsDirectory && !IsBlocked && Entry.SizeBytes <= maxPreviewBytes
-                              && (ViewerFormats.CanView(Extension) || LimboFiles.Core.Models3D.ModelFormats.IsModel(Extension));
+                              && (ViewerFormats.CanView(Extension) || LimboFiles.Core.Models3D.ModelFormats.IsModel(Extension))
+                              && (!IsCodeFile || Entry.SizeBytes <= LimboFiles.Core.Code.CodeFormats.MaxPreviewBytes);
+
+    private bool IsCodeFile => ViewerFormats.KindOf(Extension) == ViewerKind.Code;
+
+    /// <summary>HTML, CSS, scripts, JSON, text…: shown as coloured, read-only code.</summary>
+    public bool IsCodePreview => CanPreview && IsCodeFile;
 
     public bool IsModel => LimboFiles.Core.Models3D.ModelFormats.IsModel(Extension);
 

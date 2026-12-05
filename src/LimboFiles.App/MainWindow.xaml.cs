@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Controls.LogoTitleBar.Apply(this, "LIMBOFILES");
         // Coming back to LIMBOFILES picks up what changed in shown folders (e.g. a new download).
         Activated += (_, _) => ViewModel?.OnWindowActivated();
         SourceInitialized += (_, _) =>
@@ -79,6 +80,13 @@ public partial class MainWindow : Window
 
     private void OnEntrySelectionChanged(object sender, SelectionChangedEventArgs e) =>
         ViewModel?.Contents?.SetSelection(EntryList.SelectedItems.Cast<EntryViewModel>().ToList());
+
+    /// <summary>A click on the category that is already selected (e.g. while a folder is open) also goes back to the library.</summary>
+    private void OnCategoryClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source && ItemsControl.ContainerFromElement((ItemsControl)sender, source) is ListBoxItem)
+            ViewModel?.ShowLibrary();
+    }
 
     private void OnQuickBackdropClick(object sender, MouseButtonEventArgs e) => ViewModel?.CloseQuickMenuCommand.Execute(null);
 
@@ -327,18 +335,8 @@ public partial class MainWindow : Window
         vm.GlobalHotkeyMessage = error ?? (spec is { } s ? $"Active — press {s} anywhere in Windows." : null);
     }
 
-    private void OnGlobalHotkeyPressed() => ShowQuickMenuFromOutside();
-
-    /// <summary>System-wide shortcut / tray menu: bring LIMBOFILES forward (also from the tray) with the quick menu open.</summary>
-    public void ShowQuickMenuFromOutside()
-    {
-        if (ViewModel is not { } vm) return;
-        App.Current.ShowMainWindow();
-        Focus();
-        if (vm.IsSettingsOpen) vm.CloseSettings();
-        if (vm.IsSessionsOpen) vm.CloseSessionsCommand.Execute(null);
-        if (!vm.IsQuickMenuOpen) vm.OpenQuickMenuCommand.Execute(null);
-    }
+    /// <summary>System-wide shortcut: the floating quick menu opens over whatever program is in front (press again to close).</summary>
+    private void OnGlobalHotkeyPressed() => App.Current.ToggleQuickMenu();
 
     private bool _trayTipShown;
 
@@ -351,7 +349,7 @@ public partial class MainWindow : Window
         if (_trayTipShown) return;
         _trayTipShown = true;
         var shortcut = HotkeySpec.Parse(vm.Settings.GlobalHotkey) is { } s ? $" Press {s} or" : "";
-        App.Current.ShowTrayTip("LIMBOFILES is still running", $"{shortcut} click the tray icon to open it. Right-click it to exit.".Trim());
+        App.Current.ShowTrayTip("LIMBOFILES is still running", $"{shortcut} click the tray icon for the quick menu. Right-click it to open LIMBOFILES or exit.".Trim());
     }
 
     /// <summary>Key-capture boxes on the Settings page: the pressed combination becomes the new shortcut.</summary>
@@ -492,27 +490,40 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    // ===================== Fetch arrow: which folder to show =====================
+    // ===================== "+" in the sidebar: everything that brings files in =====================
 
-    private void OnFetchMenuClick(object sender, RoutedEventArgs e)
+    private void OnAddMenuClick(object sender, RoutedEventArgs e)
     {
         if (ViewModel is not { } vm || sender is not FrameworkElement button) return;
         var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        menu.Items.Add(new MenuItem { Header = "Import files…", InputGestureText = "Ctrl+O", Command = vm.ImportFilesCommand,
+            ToolTip = "Copy files into LIMBOFILES. The originals stay where they are." });
+        menu.Items.Add(new MenuItem { Header = "Import a folder…", Command = vm.ImportFoldersCommand,
+            ToolTip = "Copy whole folders into LIMBOFILES, structure preserved" });
+        menu.Items.Add(new MenuItem { Header = "Move files in…", Command = vm.MoveFilesCommand,
+            ToolTip = "Copy files into LIMBOFILES, verify them, then send the originals to the Recycle Bin" });
+        menu.Items.Add(new Separator());
         foreach (var folder in vm.LinkedFolders)
-        {
-            menu.Items.Add(new MenuItem
-            {
-                Header = folder.Name,
-                ToolTip = folder.ToolTip,
-                IsEnabled = folder.Exists,
-                Command = vm.OpenLinkedFolderCommand,
-                CommandParameter = folder,
-            });
-        }
-        if (vm.LinkedFolders.Count > 0) menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Header = "Choose another folder…", Command = vm.AddLinkedFolderCommand });
-        menu.Items.Add(new MenuItem { Header = "Manage folders…", Command = vm.OpenSettingsCommand });
+            menu.Items.Add(new MenuItem { Header = $"Show {folder.Name}", ToolTip = folder.ToolTip, IsEnabled = folder.Exists,
+                Command = vm.OpenLinkedFolderCommand, CommandParameter = folder });
+        menu.Items.Add(new MenuItem { Header = "Show another folder (nothing copied)…", Command = vm.AddLinkedFolderCommand });
         menu.IsOpen = true;
+    }
+
+    // ===================== Colour strip: click a colour to copy its code =====================
+
+    private void OnSwatchClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string hex }) return;
+        try
+        {
+            Clipboard.SetText(hex);
+            if (ViewModel is { } vm) vm.StatusMessage = $"Copied {hex}";
+        }
+        catch
+        {
+            // the clipboard can be busy for a moment; nothing to do
+        }
     }
 
     // ===================== Drag-out =====================

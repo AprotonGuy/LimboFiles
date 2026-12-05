@@ -13,6 +13,7 @@ public partial class ChoiceWindow : Window
     public ChoiceWindow(string title, string message, IReadOnlyList<Choice> choices)
     {
         InitializeComponent();
+        Controls.LogoTitleBar.Apply(this);
         Title = title;
         HeaderText.Text = title;
         MessageText.Text = message;

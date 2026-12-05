@@ -18,10 +18,12 @@ public static class FileCategorizer
         Add(FileCategory.Vector, "svg", "svgz", "eps", "ai");
         Add(FileCategory.Archive, "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz");
         Add(FileCategory.Document, "pdf", "doc", "docx", "txt", "md", "rtf", "odt", "xls", "xlsx",
-            "csv", "ppt", "pptx", "odp", "ods", "json", "xml", "epub");
+            "csv", "ppt", "pptx", "odp", "ods", "epub");
         Add(FileCategory.Video, "mp4", "mov", "avi", "mkv", "webm", "wmv", "m4v", "mpg", "mpeg");
         Add(FileCategory.Model3D, "fbx", "obj", "glb", "gltf", "blend", "stl", "3ds", "dae", "ply",
             "abc", "usd", "usda", "usdc", "usdz", "max", "ma", "mb");
+        // HTML, CSS, JavaScript, JSON, XML, C#, Python, shaders… (see CodeFormats); never overrides a category above.
+        foreach (var ext in LimboFiles.Core.Code.CodeFormats.CodeExtensions) map.TryAdd(ext, FileCategory.Code);
         return map;
     }
 

@@ -48,6 +48,11 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
     /// <summary>"Downloads" for a file shown from C:\…\Downloads.</summary>
     public string? LinkedFolderName => IsLinked && Item.SourcePath is { } path ? Path.GetFileName(Path.GetDirectoryName(path)) : null;
 
+    /// <summary>One line under the name in the details panel: where this item really is.</summary>
+    public string OriginText => IsLinked
+        ? $"The real file in {LinkedFolderName ?? "its folder"} — not copied"
+        : Item.IsArchive ? "Stored copy — open it to drag files straight out of the zip"
+        : "Stored copy — the original is kept read-only";
     public string ExtensionLabel => IsFolder ? "FOLDER" : Item.Extension.Length == 0 ? "FILE" : Item.Extension.ToUpperInvariant();
     public string SizeText => SizeFormatter.Format(Item.SizeBytes);
     public string ImportedText => Item.ImportedAtUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm");
@@ -72,8 +77,12 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
     {
         ViewerKind.Raster or ViewerKind.AnimatedGif => Item.ThumbState != ThumbState.Failed && ImageService.CanDecode(Item),
         ViewerKind.None => LimboFiles.Core.Models3D.ModelFormats.IsModel(Item.Extension), // 3D viewer (BLEND gets an explanation)
+        ViewerKind.Code => Item.SizeBytes <= LimboFiles.Core.Code.CodeFormats.MaxPreviewBytes,
         _ => true, // SVG, PDF/AI, EPS (the viewer explains when it can't show something)
     };
+
+    /// <summary>HTML, CSS, scripts, JSON, text…: shown as coloured, read-only code.</summary>
+    public bool IsCodePreview => CanPreview && ViewerFormats.KindOf(Item.Extension) == ViewerKind.Code;
 
     /// <summary>
     /// Requested lazily the first time a visible tile binds to it, so scrolling through

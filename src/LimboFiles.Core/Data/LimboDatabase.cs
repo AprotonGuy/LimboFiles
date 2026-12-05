@@ -5,7 +5,7 @@ namespace LimboFiles.Core.Data;
 /// <summary>SQLite metadata store. Schema changes are applied through <see cref="Migrate"/>.</summary>
 public sealed class LimboDatabase
 {
-    public const int CurrentSchemaVersion = 6;
+    public const int CurrentSchemaVersion = 7;
 
     private readonly string _connectionString;
 
@@ -88,6 +88,13 @@ public sealed class LimboDatabase
             using var tx = connection.BeginTransaction();
             Execute(connection, Schema.V6, tx);
             Execute(connection, "PRAGMA user_version = 6;", tx);
+            tx.Commit();
+        }
+        if (version < 7)
+        {
+            using var tx = connection.BeginTransaction();
+            Execute(connection, Schema.V7, tx);
+            Execute(connection, "PRAGMA user_version = 7;", tx);
             tx.Commit();
         }
     }
@@ -241,5 +248,13 @@ public sealed class LimboDatabase
             );
             CREATE INDEX ix_inbox_item ON inbox_files(item_id);
             """;
+        /// <summary>v7: the Code category (HTML, CSS, scripts, JSON, XML…) for files already stored; JSON/XML leave Documents.</summary>
+        public static readonly string V7 =
+            $"UPDATE items SET category = 7 WHERE kind = 0 AND extension IN ({CodeList}); " +
+            $"UPDATE entries SET category = 7 WHERE is_directory = 0 AND lower(entry_path) GLOB '*.*' AND category IN (0, 3) " +
+            $"AND lower(substr(entry_path, length(rtrim(entry_path, replace(entry_path, '.', ''))) + 1)) IN ({CodeList});";
+
+        private static string CodeList =>
+            string.Join(", ", LimboFiles.Core.Code.CodeFormats.CodeExtensions.Order(StringComparer.Ordinal).Select(e => $"'{e}'"));
     }
 }

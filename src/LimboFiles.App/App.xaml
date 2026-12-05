@@ -14,30 +14,30 @@
 
             <!-- Brand accent for Windows 11 controls. These must live here (not in a merged dictionary):
                  keys defined directly on the application outrank the built-in Fluent theme. -->
-            <Color x:Key="{x:Static SystemColors.AccentColorKey}">#446077</Color>
-            <Color x:Key="{x:Static SystemColors.AccentColorLight1Key}">#5A7A90</Color>
-            <Color x:Key="{x:Static SystemColors.AccentColorLight2Key}">#729AA1</Color>
-            <Color x:Key="{x:Static SystemColors.AccentColorLight3Key}">#CAEBE0</Color>
-            <Color x:Key="{x:Static SystemColors.AccentColorDark1Key}">#3A5266</Color>
-            <Color x:Key="{x:Static SystemColors.AccentColorDark2Key}">#2E3850</Color>
-            <Color x:Key="{x:Static SystemColors.AccentColorDark3Key}">#1E182E</Color>
-            <Color x:Key="SystemAccentColor">#446077</Color>
-            <Color x:Key="SystemAccentColorLight1">#5A7A90</Color>
-            <Color x:Key="SystemAccentColorLight2">#729AA1</Color>
-            <Color x:Key="SystemAccentColorLight3">#CAEBE0</Color>
-            <Color x:Key="SystemAccentColorDark1">#3A5266</Color>
-            <Color x:Key="SystemAccentColorDark2">#2E3850</Color>
-            <Color x:Key="SystemAccentColorDark3">#1E182E</Color>
-            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#729AA1" />
-            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#CC729AA1" />
-            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#99729AA1" />
-            <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#5C2E3850" />
-            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#CAEBE0" />
-            <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#CAEBE0" />
-            <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#729AA1" />
-            <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#14081A" />
-            <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#14081A" />
-            <SolidColorBrush x:Key="SystemFillColorAttentionBrush" Color="#729AA1" />
+            <Color x:Key="{x:Static SystemColors.AccentColorKey}">#3D86F0</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorLight1Key}">#5B9AF3</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorLight2Key}">#7FB0F6</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorLight3Key}">#A9C9F9</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorDark1Key}">#2F6FD0</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorDark2Key}">#2459A8</Color>
+            <Color x:Key="{x:Static SystemColors.AccentColorDark3Key}">#1A4380</Color>
+            <Color x:Key="SystemAccentColor">#3D86F0</Color>
+            <Color x:Key="SystemAccentColorLight1">#5B9AF3</Color>
+            <Color x:Key="SystemAccentColorLight2">#7FB0F6</Color>
+            <Color x:Key="SystemAccentColorLight3">#A9C9F9</Color>
+            <Color x:Key="SystemAccentColorDark1">#2F6FD0</Color>
+            <Color x:Key="SystemAccentColorDark2">#2459A8</Color>
+            <Color x:Key="SystemAccentColorDark3">#1A4380</Color>
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#3D86F0" />
+            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E63D86F0" />
+            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#CC3D86F0" />
+            <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#5C55555B" />
+            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#7FB0F6" />
+            <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#7FB0F6" />
+            <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#5B9AF3" />
+            <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="SystemFillColorAttentionBrush" Color="#3D86F0" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

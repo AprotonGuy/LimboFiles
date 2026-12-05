@@ -12,9 +12,9 @@
     <AssemblyName>LIMBOFILES</AssemblyName>
     <RootNamespace>LimboFiles.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- Placeholder brand mark (Mint "L" on Dark Plum). Replace Assets\LIMBOFILES.ico with final artwork — no code changes needed. -->
+    <!-- App logo (ghost file, v0.3.2). Source art: Assets\LIMBOFILES-logo.png (512 px). To change it, replace Assets\LIMBOFILES.ico (exe, windows, taskbar, tray) — no code changes needed. -->
     <ApplicationIcon>Assets\LIMBOFILES.ico</ApplicationIcon>
-    <Version>0.2.5</Version>
+    <Version>0.3.6</Version>
     <!-- English UI only: skip the translated framework resource folders (cs, de, …) in the output. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- WPF0001: Fluent ThemeMode is marked experimental. MVVMTK0045: field-based [ObservableProperty] is fine here (no AOT). -->
@@ -26,6 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="AvalonEdit" Version="6.3.0.90" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4078.44" />
     <PackageReference Include="SharpVectors.Wpf" Version="1.8.6" />
@@ -37,6 +38,7 @@
     <!-- Local three.js viewer (no internet needed): copied next to LIMBOFILES.exe -->
     <Content Include="Viewer3D\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="Assets\LIMBOFILES.ico" />
+    <Resource Include="Assets\LIMBOFILES-logo.png" />
   </ItemGroup>
 
   <ItemGroup>

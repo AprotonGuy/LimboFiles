@@ -25,6 +25,7 @@ public partial class OpenWithWindow : Window
     public OpenWithWindow(OpenWithRequest request)
     {
         InitializeComponent();
+        Controls.LogoTitleBar.Apply(this);
         _request = request;
         HeaderText.Text = $"Open “{request.FileName}” with…";
         RememberCheck.Content = request.Extension.Length > 0 ? $"Always use this app for .{request.Extension} files" : "Remember this app";

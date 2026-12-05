@@ -91,7 +91,8 @@ public class StepCCoreTests
         var defaults = store.Load();
         Assert.False(defaults.AutoCleanupEnabled);
         Assert.Equal("Q", defaults.QuickMenuKey);
-        Assert.Null(defaults.GlobalHotkey);
+        Assert.Equal("Ctrl+Alt+L", defaults.GlobalHotkey); // background quick menu is on by default (v0.2.6)
+        Assert.True(defaults.KeepRunningInTray);
         Assert.Equal(ImportMode.Copy, defaults.DefaultDropMode);
 
         store.Save(defaults with { AutoCleanupEnabled = true, AutoCleanupDays = 14, GlobalHotkey = "Ctrl+Shift+Space", IsListView = true, Sort = ItemSort.LargestFirst });
@@ -103,6 +104,31 @@ public class StepCCoreTests
         Assert.True(loaded.IsListView);
         Assert.Equal(ItemSort.LargestFirst, loaded.Sort);
         Assert.False(File.Exists(env.Paths.SettingsPath + ".tmp"));
+    }
+
+    [Fact]
+    public void Old_settings_get_the_background_quick_menu_once_and_later_choices_are_kept()
+    {
+        using var env = new TestEnv();
+        Directory.CreateDirectory(env.Paths.SettingsDir);
+
+        // Saved by v0.2.5 or older: tray off, no shortcut.
+        File.WriteAllText(env.Paths.SettingsPath, """{ "Version": 1, "GlobalHotkey": null, "KeepRunningInTray": false, "AutoCleanupDays": 14 }""");
+        var migrated = env.Vault.Settings.Load();
+        Assert.Equal(2, migrated.Version);
+        Assert.Equal("Ctrl+Alt+L", migrated.GlobalHotkey);
+        Assert.True(migrated.KeepRunningInTray);
+        Assert.Equal(14, migrated.AutoCleanupDays);
+
+        // A custom shortcut chosen before survives the upgrade.
+        File.WriteAllText(env.Paths.SettingsPath, """{ "Version": 1, "GlobalHotkey": "Ctrl+Shift+Space" }""");
+        Assert.Equal("Ctrl+Shift+Space", env.Vault.Settings.Load().GlobalHotkey);
+
+        // After the upgrade, switching the shortcut and the tray off stays off.
+        env.Vault.Settings.Save(migrated with { GlobalHotkey = null, KeepRunningInTray = false });
+        var reloaded = env.Reopen().Settings.Load();
+        Assert.Null(reloaded.GlobalHotkey);
+        Assert.False(reloaded.KeepRunningInTray);
     }
 
     [Fact]

@@ -10,6 +10,8 @@ public enum FileCategory
     Video = 4,
     Model3D = 5,
     Vector = 6,
+    /// <summary>HTML, CSS, scripts, JSON, XML and other source code (schema v7).</summary>
+    Code = 7,
 }
 
 /// <summary>What an item is on disk. Stored as an integer — never renumber.</summary>

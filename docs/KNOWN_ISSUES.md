@@ -11,7 +11,7 @@ Honest list of what does not work (yet). Updated each step.
 | 5 | Import | When the PC loses power mid-import, the partial copy is discarded at next start (original untouched) — the user must import again. | By design |
 | 6 | Move | Originals on network drives can't go to the Recycle Bin and are deleted after verification (the confirm dialog says so). | By design |
 | 8 | Thumbnails | Video, PSD and 3D files show type icons only (no 3D thumbnails yet). | Step G (opt-in rich thumbnails) |
-| 10 | Quick menu | The system-wide shortcut works only while LIMBOFILES runs (use "keep running in the tray" / "start with Windows"). | — |
+| 10 | Quick menu | The shortcut (Ctrl+Alt+L) works only while LIMBOFILES runs — now in the tray and started with Windows by default. On keyboards where AltGr acts as Ctrl+Alt (e.g. US-International), Ctrl+Alt+L also catches AltGr+L (ø); pick another shortcut in Settings if you type that. The real key press while another app is in front, the tray clicks and drag-out from the small menu were not tested by automation (simulated with the shortcut's Windows message). | Your test |
 | 12 | Theme | Windows' own dialogs (file pickers, confirmations) follow Windows' theme, not the LIMBOFILES palette. | Step G (custom dialogs) |
 | 16 | Archives | **RAR support is untested**: RAR files can't be created without WinRAR, so no RAR sample exists in the tests. 7Z, ZIP, TAR, TAR.GZ and GZ are tested. | Test with a real RAR file |
 | 17 | Archives | Password-protected archives/entries are listed but blocked. | Later |
@@ -33,7 +33,7 @@ Honest list of what does not work (yet). Updated each step.
 | 34 | Sessions | Whether an app is still running is only known when Windows gives LIMBOFILES the process. Apps that reuse an already open window (e.g. Windows 11 Notepad tabs, Photoshop, Blender when already open) may show "running" or "closed" inaccurately. Sessions are therefore never closed automatically. | By design |
 | 35 | Sessions | Change detection runs while LIMBOFILES is open (and on demand / at start). Edits made while it was closed are found at the next start. | — |
 | 36 | Drag-out | Drags now use the Windows shell's own data object (as File Explorer does), checked by a test but not yet with real Illustrator/Photoshop/Blender. Like a drag from Explorer, Illustrator **places** a file dropped onto an open document's canvas and **opens** it when dropped on the empty workspace or the document tab bar. Very large files are copied before the drag starts (wait cursor). | Your test |
-| 37 | Start-up | "Start with Windows" writes a per-user Run entry; it was not switched on during testing (to keep your PC unchanged) — please try it yourself. Tray "Exit" also needs a manual check. | Manual test |
+| 37 | Start-up | "Start with Windows" (on by default since 0.2.6) writes a per-user Run entry the first time LIMBOFILES runs for your Windows account; test runs never write it, so starting after signing in and the tray's Start with Windows / Exit items need your check. | Your test |
 | 38 | Open with | Microsoft Store apps appear only via "Other Windows apps…" (they have no program path LIMBOFILES can start directly), so they can't be remembered as the preferred app. | — |
 | 39 | Workspace | Working copies take disk space (status bar and Settings → storage show how much). "Whole archive" copies of big archives take a while. | — |
 | 41 | Save | Every saved file is read back and compared (SHA-256). On network folders this doubles the transfer time. | By design |
@@ -45,7 +45,6 @@ Honest list of what does not work (yet). Updated each step.
 | 47 | Installer | Tested on this Windows 11 PC only, into a scratch folder; the Start menu shortcut and Settings → Apps entry were not created here. Windows 10 (2004+) is supported by the build but untested. | Manual test |
 | 48 | Settings | Not built from the spec's settings list: thumbnail quality, preview limits, moving the vault/workspace to another drive. | Later |
 | 49 | Compare | Compares images (PNG/JPG/WebP/GIF/BMP/TIFF/ICO) only — not SVG, PDF or 3D. Images are decoded up to 8192 px per side. | Later |
-| 50 | Icon | The app icon is a placeholder brand mark; replace `src/LimboFiles.App/Assets/LIMBOFILES.ico` with final artwork. | Your artwork |
 | 51 | Favourites | Microsoft Store apps (e.g. Photos) have no program file, so they can't be favourites or named on the Open button ("Opens with Windows' default app" is shown instead). | — |
 | 52 | Favourites | Reordering uses up/down arrows, not drag-and-drop. With several items selected, "Open in" is off (one working copy per file). | Later |
 | 53 | Drag-out | Illustrator places a file dropped onto an open document (also from Explorer); use "Open in Illustrator" to open an EPS as an editable document. | By design (Illustrator) |
@@ -57,6 +56,13 @@ Honest list of what does not work (yet). Updated each step.
 | 62 | Folders | Files in such a folder are opened as the real files (like Explorer), so there are no Sessions/change tracking for them; use "Keep a copy" to store one in LIMBOFILES. Save to folder isn't offered there (use Explorer). | By design |
 | 63 | Folders | Delete inside a shown folder was tested in code only — the in-app test didn't delete any of your files. Network folders have no Recycle Bin (the dialog warns). | Your test |
 | 64 | Library | Only the top level of a shown folder goes into the library categories; files inside its sub-folders are reached by opening the folder tile (and searching inside it). The library re-reads folders on Fetch / when LIMBOFILES comes to the front, not while you look at it. Pin is not available for these files. | — |
+| 65 | Look | Zip and folder tiles show a zip/folder icon, not a collage of the photos inside (open the zip to see them). | Later, if wanted |
+| 66 | Look | The v0.3.0 light theme was built with the same keys as dark but not checked by eye. | Your test |
+| 67 | Look | Very deep folder paths inside a zip are cut off on the right of the toolbar on small windows (Up / Back still work). | Later |
+| 68 | Code | Code tiles show a `{ }` icon, not a small picture of the first lines. | Later (stage 2 of the mockup) |
+| 69 | Code | HTML is shown as code only; a "page view" (rendered without scripts or internet) is not built yet. | Later (stage 2 of the mockup) |
+| 70 | Code | Colouring is a simple per-line approximation (no full parser): unusual constructs, e.g. JavaScript regex literals, template strings over several lines or HTML with embedded `<style>`/`<script>`, may be coloured imperfectly. Line counts include the empty line after a final line break, like most editors. | Accepted |
+| 71 | Code | Files over 4 MB get no code preview (open them in an app); the inspector box shows the first 300 lines. The light theme's code colours are not checked by eye. | Accepted / your test |
 | 13 | Dev | Repo on a network share: builds go to `%USERPROFILE%\LIMBOFILES-dev-build`, git needs `safe.directory`. | — |
 
 ## Fixed
@@ -64,6 +70,7 @@ Honest list of what does not work (yet). Updated each step.
 | Area | Issue | Fixed in |
 |---|---|---|
 | Search box | Two clear (×) buttons overlapped | Phase 2 |
+| Icon | (#50) The app icon was a placeholder "L"; now your ghost-file logo everywhere (exe, windows, taskbar, tray, shortcuts) | v0.3.2 |
 | Preview | Enabled for images that can't be decoded | Phase 2 |
 | Accessibility | Icon buttons had no accessible names | Phase 2 |
 | Startup | Folders passed on the command line were silently ignored | Step A |

@@ -19,6 +19,7 @@ public partial class EmptyWindow : Window
     {
         _request = request;
         InitializeComponent();
+        Controls.LogoTitleBar.Apply(this);
         var pinned = request.KeepPinned.KeptItems.Count;
         KeepPinnedCheck.Content = pinned == 0 ? "Keep pinned items (none pinned)" : $"Keep pinned items ({pinned})";
         KeepPinnedCheck.IsEnabled = pinned > 0;

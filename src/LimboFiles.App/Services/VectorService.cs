@@ -11,7 +11,7 @@ using Windows.Storage.Streams;
 namespace LimboFiles.App.Services;
 
 /// <summary>Which built-in viewer handles a file, by extension.</summary>
-public enum ViewerKind { None, Raster, AnimatedGif, Svg, Pdf, Eps }
+public enum ViewerKind { None, Raster, AnimatedGif, Svg, Pdf, Eps, Code }
 
 public static class ViewerFormats
 {
@@ -22,6 +22,7 @@ public static class ViewerFormats
         "pdf" or "ai" => ViewerKind.Pdf,
         "eps" => ViewerKind.Eps,
         _ when ImageService.CanDecode(extension) => ViewerKind.Raster,
+        _ when LimboFiles.Core.Code.CodeFormats.IsText(extension) => ViewerKind.Code,
         _ => ViewerKind.None,
     };
 

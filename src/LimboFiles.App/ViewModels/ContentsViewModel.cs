@@ -47,6 +47,32 @@ public sealed partial class ContentsViewModel : ObservableObject
     public string? LinkedPath => IsLinked ? Owner.Item.SourcePath : null;
 
     public string KindLabel => IsArchive ? "archive" : "folder";
+    /// <summary>The blue bar above the tiles: the main thing you can do here.</summary>
+    public string BannerText => IsArchive
+        ? $"Browsing {Owner.Name} without extracting. Drag any file straight into Photoshop, Illustrator, Blender or the desktop — the zip stays untouched."
+        : IsLinked
+            ? $"Shown directly from {LinkedPath} — nothing is copied. Drag any file straight into another program."
+            : "Drag any file straight into another program. It gets a working copy; your stored folder stays untouched.";
+
+    /// <summary>Where the selected file sits, under its name in the details panel.</summary>
+    public string? SelectedEntryWhere
+    {
+        get
+        {
+            if (SelectedEntry is null) return null;
+            var slash = SelectedEntry.Path.LastIndexOf('/');
+            var place = Owner.Name + (slash > 0 ? " › " + SelectedEntry.Path[..slash].Replace("/", " › ") : "");
+            return IsArchive ? $"Inside {place} — not extracted" : IsLinked ? $"In {place} — the real file" : $"In {place}";
+        }
+    }
+
+    /// <summary>The drag hint in the details panel (files only).</summary>
+    public string? DragHint => SelectedEntry is null || SelectedEntry.IsDirectory || SelectedEntry.IsBlocked ? null
+        : IsArchive
+            ? "Drag this file straight into any program or onto the desktop — no extracting needed. The program gets a working copy; the zip never changes."
+            : IsLinked
+                ? "Drag this file straight into any program. It's the real file from the folder."
+                : "Drag this file straight into any program. It gets a working copy; the stored file never changes.";
 
     public ObservableCollection<EntryViewModel> Entries { get; } = [];
 
@@ -64,11 +90,15 @@ public sealed partial class ContentsViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(PreviewEntryCommand), nameof(OpenEntryFileCommand), nameof(OpenEntryWithCommand))]
+    [NotifyPropertyChangedFor(nameof(SelectedEntryWhere), nameof(DragHint))]
     private EntryViewModel? _selectedEntry;
 
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string? _errorText;
     [ObservableProperty] private ImageSource? _entryPreview;
+
+    /// <summary>The start of the selected code/text file, coloured in the details panel.</summary>
+    [ObservableProperty] private CodePreview? _entryCode;
 
     public bool IsFiltering => !string.IsNullOrWhiteSpace(Filter);
     public bool CanGoUp => CurrentFolder.Length > 0;
@@ -299,7 +329,8 @@ public sealed partial class ContentsViewModel : ObservableObject
         var visible = Entries.Where(e => e.CanPreview).ToList();
         var sources = visible.Select(e => new ViewerSource(e.Name, $"{e.SizeText} · in {Owner.Name}", e.Extension,
             () => _vault.Archives.GetEntryFilePath(item, e.Entry),
-            () => _vault.Archives.ReadEntryBytes(item, e.Entry))).ToList();
+            () => _vault.Archives.ReadEntryBytes(item, e.Entry),
+            () => _ = _main.OpenWithAsync(item, e.Path, useDefault: true))).ToList();
         _main.ShowViewer(sources, visible.IndexOf(selected));
     }
 
@@ -321,7 +352,7 @@ public sealed partial class ContentsViewModel : ObservableObject
         try
         {
             return await Task.Run(() => PreviewRenderer.Render(entry.Extension, path,
-                fromZip ? () => _vault.Archives.ReadEntryBytes(item, entry.Entry) : null, 240)); // sharp enough for tiles
+                fromZip ? () => _vault.Archives.ReadEntryBytes(item, entry.Entry) : null, 320)); // sharp enough for tiles up to the largest slider size
         }
         finally
         {
@@ -330,6 +361,31 @@ public sealed partial class ContentsViewModel : ObservableObject
     }
 
     private bool CanPreviewEntry() => SelectedEntry is { CanPreview: true };
+
+    /// <summary>Copies the whole text of the selected code file — straight out of the zip, nothing extracted.</summary>
+    [RelayCommand]
+    private async Task CopyEntryCode()
+    {
+        if (SelectedEntry is not { IsCodePreview: true } entry) return;
+        var item = Owner.Item;
+        var code = await Task.Run(() => ReadCode(item, entry.Entry, LimboFiles.Core.Code.CodeFormats.MaxPreviewBytes, int.MaxValue));
+        _main.CopyCode(code, entry.Name);
+    }
+
+    /// <summary>From disk when the file exists (folder item, linked folder, extracted), otherwise straight from the archive.</summary>
+    private CodePreview? ReadCode(VaultItem item, ItemEntry entry, long maxBytes, int maxLines)
+    {
+        try
+        {
+            var extension = FileCategorizer.NormalizeExtension(entry.Name);
+            if (_vault.Archives.GetEntryFilePath(item, entry) is { } path) return CodePreview.FromFile(path, extension, maxBytes, maxLines);
+            return _vault.Archives.ReadEntryBytes(item, entry) is { } data ? CodePreview.FromBytes(data, extension, maxBytes, maxLines) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     /// <summary>Open in the default app — via a working copy, so even files inside archives open without extracting.</summary>
     [RelayCommand(CanExecute = nameof(CanOpenEntryFile))]
@@ -396,8 +452,15 @@ public sealed partial class ContentsViewModel : ObservableObject
     {
         var version = ++_previewVersion;
         EntryPreview = null;
+        EntryCode = null;
         if (entry is not { CanPreview: true }) return;
         var item = Owner.Item;
+        if (entry.IsCodePreview)
+        {
+            var code = await Task.Run(() => ReadCode(item, entry.Entry, CodePreview.PanelBytes, CodePreview.PanelLines));
+            if (version == _previewVersion) EntryCode = code;
+            return;
+        }
         var image = await Task.Run(() => LoadImage(item, entry.Entry, 640));
         if (version == _previewVersion) EntryPreview = image;
     }

@@ -31,6 +31,8 @@ foreach ($folder in @([Environment]::GetFolderPath('Programs'), [Environment]::G
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $value = (Get-ItemProperty $run -Name LIMBOFILES -ErrorAction SilentlyContinue).LIMBOFILES
 if ($value -and $value -like "*$InstallDir*") { Remove-ItemProperty $run -Name LIMBOFILES; Say 'Removed "start with Windows".' }
+# LIMBOFILES' own small marker ("start with Windows" was offered once); a reinstall offers it again.
+if (Test-Path 'HKCU:\Software\LIMBOFILES') { Remove-Item 'HKCU:\Software\LIMBOFILES' -Recurse -Force }
 
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIMBOFILES'
 if ((Get-ItemProperty $key -ErrorAction SilentlyContinue).InstallLocation -eq $InstallDir) { Remove-Item $key -Recurse -Force; Say 'Removed from Settings → Apps.' }

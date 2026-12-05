@@ -12,12 +12,14 @@ using WpfAnimatedGif;
 namespace LimboFiles.App;
 
 /// <summary>One file the viewer can show. A real file path is preferred; otherwise the bytes are read (e.g. from an archive).</summary>
-public sealed record ViewerSource(string Name, string Caption, string Extension, Func<string?> FilePath, Func<byte[]?> ReadBytes);
+/// <param name="OpenInApp">Opens a working copy in the default app (also for files inside archives); null = only real files can be opened.</param>
+public sealed record ViewerSource(string Name, string Caption, string Extension, Func<string?> FilePath, Func<byte[]?> ReadBytes, Action? OpenInApp = null);
 
 public sealed record ViewerOptions(ViewerBackground Background, Action<ViewerBackground> SaveBackground, Action<string, string> OpenExternally);
 
 /// <summary>
-/// Built-in viewer for images (incl. animated GIF), SVG and PDF/AI. Read-only: nothing is ever written back.
+/// Built-in viewer for images (incl. animated GIF), SVG, PDF/AI and code/text files. Read-only: nothing is ever written back.
+/// Code: find (Ctrl+F, F3), wrap lines (W), copy all; ← → still step through the files.
 /// Zoom: wheel / + / −, pan: drag, fit: 0, actual size: 1, previous/next: ← →, pages: PgUp/PgDn,
 /// background: B, fullscreen: F11, close: Esc.
 /// </summary>
@@ -56,6 +58,11 @@ public partial class ViewerWindow : Window
     private Point? _dragStart;
     private Point _dragOrigin;
 
+    // Code view: remembered for this run of LIMBOFILES
+    private static bool s_wrapLines;
+    private bool _syncingList;
+    private readonly DispatcherTimer _copiedReset;
+
     // Fullscreen
     private WindowState _restoreState;
     private WindowStyle _restoreStyle;
@@ -63,6 +70,7 @@ public partial class ViewerWindow : Window
     public ViewerWindow(IReadOnlyList<ViewerSource> sources, int index, ViewerOptions options)
     {
         InitializeComponent();
+        Controls.LogoTitleBar.Apply(this);
         _sources = sources;
         _index = Math.Clamp(index, 0, Math.Max(0, sources.Count - 1));
         _options = options;
@@ -71,6 +79,16 @@ public partial class ViewerWindow : Window
         _pdfRender = new DispatcherTimer(TimeSpan.FromMilliseconds(220), DispatcherPriority.Background, async (_, _) => await RerenderPdfAsync(), Dispatcher);
         _pdfRender.Stop();
         ApplyBackground();
+        FileList.ItemsSource = sources.Select(s => s.Name).ToList();
+        CodeBox.WordWrap = s_wrapLines;
+        UpdateWrapButton();
+        CodeBox.MatchesChanged += (_, _) => UpdateMatchText();
+        _copiedReset = new DispatcherTimer(TimeSpan.FromSeconds(1.6), DispatcherPriority.Background, (_, _) =>
+        {
+            _copiedReset!.Stop();
+            CopyAllButton.Content = "Copy all";
+        }, Dispatcher);
+        _copiedReset.Stop();
         Loaded += async (_, _) => await ShowAsync(_index);
         Closed += (_, _) => ResetContent();
     }
@@ -96,6 +114,11 @@ public partial class ViewerWindow : Window
         MessagePanel.Visibility = Visibility.Collapsed;
         PagePanel.Visibility = Visibility.Collapsed;
         _kind = ViewerFormats.KindOf(source.Extension);
+        SetCodeMode(_kind == ViewerKind.Code);
+        _syncingList = true;
+        FileList.SelectedIndex = _index;
+        FileList.ScrollIntoView(FileList.SelectedItem);
+        _syncingList = false;
 
         try
         {
@@ -113,6 +136,10 @@ public partial class ViewerWindow : Window
                 case ViewerKind.Pdf:
                     await LoadPdfAsync(source, version);
                     break;
+                case ViewerKind.Code:
+                    await LoadCodeAsync(source, version);
+                    if (version == _version) StatusText.Visibility = Visibility.Collapsed;
+                    return;
                 case ViewerKind.Eps:
                     ShowMessage("EPS files can't be previewed inside LIMBOFILES: rendering them reliably needs Ghostscript, " +
                                 "whose licence doesn't fit this app. Open it in Illustrator, Inkscape or another vector editor.", source);
@@ -149,6 +176,142 @@ public partial class ViewerWindow : Window
         _natural = new Size(info.Width / DpiScale, info.Height / DpiScale); // 100% = one image pixel per screen pixel
         ContentImage.Source = image;
         CaptionText.Text = $"{_sources[_index].Caption} · {info.Width:N0} × {info.Height:N0} px";
+    }
+
+    private async Task LoadCodeAsync(ViewerSource source, int version)
+    {
+        var path = source.FilePath();
+        var code = await Task.Run(() => path is not null
+            ? CodePreview.FromFile(path, source.Extension)
+            : source.ReadBytes() is { } bytes ? CodePreview.FromBytes(bytes, source.Extension) : null)
+            ?? throw new InvalidDataException("This file couldn't be read.");
+        if (code.IsBinary) throw new InvalidDataException("This file isn't text, so it can't be shown as code. Open it in an app instead.");
+        if (version != _version) return;
+        CodeBox.Code = code;
+        CodeBox.SearchText = FindBox.Text;
+        CaptionText.Text = $"{source.Caption} · {code.Header} · read-only";
+        OpenInAppButton.Visibility = source.OpenInApp is not null || path is not null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Code files swap the zoomable image area and its tools for the code view and find/wrap/copy.</summary>
+    private void SetCodeMode(bool code)
+    {
+        CodePanel.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
+        Viewport.Visibility = code ? Visibility.Collapsed : Visibility.Visible;
+        CodeTools.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
+        ImageTools.Visibility = code ? Visibility.Collapsed : Visibility.Visible;
+        if (!code) CodeBox.Code = null;
+    }
+
+    private void UpdateMatchText()
+    {
+        FindPlaceholder.Visibility = FindBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        MatchText.Text = FindBox.Text.Length == 0 ? ""
+            : CodeBox.MatchCount == 0 ? "No matches"
+            : CodeBox.CurrentMatch > 0 ? $"{CodeBox.CurrentMatch} of {CodeBox.MatchCount}"
+            : CodeBox.MatchCount == 1 ? "1 match" : $"{CodeBox.MatchCount} matches";
+    }
+
+    private void UpdateWrapButton()
+    {
+        WrapButton.Background = s_wrapLines ? (Brush)FindResource("Limbo.AccentTint") : (Brush)FindResource("Limbo.Card");
+        WrapButton.BorderBrush = s_wrapLines ? (Brush)FindResource("Limbo.Accent") : (Brush)FindResource("Limbo.Border");
+    }
+
+    private void OnFindTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        CodeBox.SearchText = FindBox.Text;
+        UpdateMatchText();
+    }
+
+    private void OnFindNext(object sender, RoutedEventArgs e) => CodeBox.FindNext();
+    private void OnFindPrevious(object sender, RoutedEventArgs e) => CodeBox.FindNext(backwards: true);
+
+    private void OnToggleWrap(object sender, RoutedEventArgs e) => ToggleWrap();
+
+    private void ToggleWrap()
+    {
+        s_wrapLines = !s_wrapLines;
+        CodeBox.WordWrap = s_wrapLines;
+        UpdateWrapButton();
+    }
+
+    private void OnCopyAll(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(CodeBox.Text.Length == 0 ? " " : CodeBox.Text);
+            CopyAllButton.Content = "Copied ✓";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            CopyAllButton.Content = "Clipboard busy";
+        }
+        _copiedReset.Stop();
+        _copiedReset.Start();
+    }
+
+    private void OnOpenInApp(object sender, RoutedEventArgs e)
+    {
+        var source = _sources[_index];
+        if (source.OpenInApp is { } open) open();
+        else if (source.FilePath() is { } path) _options.OpenExternally(source.Name, path);
+    }
+
+    private async void OnFileListSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_syncingList || FileList.SelectedIndex < 0 || FileList.SelectedIndex == _index) return;
+        await ShowAsync(FileList.SelectedIndex);
+    }
+
+    /// <summary>
+    /// Keys while a code file is shown. Typing in the find box and the editor's own keys (arrows with Shift/Ctrl,
+    /// Page Up/Down, Ctrl+C, Ctrl+A…) keep working; returns false when the image-viewer keys should run instead.
+    /// </summary>
+    private async Task<bool> HandleCodeKeyAsync(KeyEventArgs e)
+    {
+        var mods = Keyboard.Modifiers;
+        var inFind = FindBox.IsKeyboardFocusWithin;
+        e.Handled = true;
+        switch (e.Key)
+        {
+            case Key.F when mods == ModifierKeys.Control:
+                FindBox.Focus();
+                FindBox.SelectAll();
+                return true;
+            case Key.F3:
+                CodeBox.FindNext(backwards: mods.HasFlag(ModifierKeys.Shift));
+                return true;
+            case Key.Enter when inFind:
+                CodeBox.FindNext(backwards: mods.HasFlag(ModifierKeys.Shift));
+                return true;
+            case Key.Escape when inFind && FindBox.Text.Length > 0:
+                FindBox.Clear();
+                return true;
+            case Key.Escape when inFind:
+                CodeBox.Editor.Focus();
+                return true;
+            case Key.Escape when WindowStyle != WindowStyle.None:
+                Close();
+                return true;
+            case Key.Space when !inFind:
+                Close();
+                return true;
+            case Key.W when !inFind && mods == ModifierKeys.None:
+                ToggleWrap();
+                return true;
+            case Key.Left when !inFind && mods == ModifierKeys.None:
+                await ShowAsync(_index - 1);
+                return true;
+            case Key.Right when !inFind && mods == ModifierKeys.None:
+                await ShowAsync(_index + 1);
+                return true;
+            case Key.F11 or Key.Escape:
+                return false; // fullscreen handling below
+            default:
+                e.Handled = false; // typing, caret keys, Ctrl+C / Ctrl+A in the code
+                return true;
+        }
     }
 
     private async Task LoadGifAsync(ViewerSource source, int version)
@@ -404,6 +567,7 @@ public partial class ViewerWindow : Window
 
     private async void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (_kind == ViewerKind.Code && await HandleCodeKeyAsync(e)) return;
         e.Handled = true;
         switch (e.Key)
         {

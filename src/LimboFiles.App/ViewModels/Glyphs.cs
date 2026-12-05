@@ -14,6 +14,7 @@ public static class Glyphs
     public const string Vector = "\uE790";
     public const string Other = "\uE7C3";
     public const string Folder = "\uE8B7";
+    public const string Code = "\uE943";
 
     public static string For(VaultItem item) => item.Kind is ItemKind.Folder or ItemKind.Linked ? Folder : For(item.Category);
 
@@ -25,6 +26,7 @@ public static class Glyphs
         FileCategory.Video => Video,
         FileCategory.Model3D => Model3D,
         FileCategory.Vector => Vector,
+        FileCategory.Code => Code,
         _ => Other,
     };
 
@@ -38,6 +40,7 @@ public static class Glyphs
         FileCategory.Video => "Video",
         FileCategory.Model3D => "3D model",
         FileCategory.Vector => "Vector",
+        FileCategory.Code => "Code",
         _ => "File",
     };
 }

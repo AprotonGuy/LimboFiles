@@ -42,6 +42,7 @@ public sealed partial class MainViewModel : ObservableObject
             new CategoryViewModel(FileCategory.Image, "Images", Glyphs.Image),
             new CategoryViewModel(FileCategory.Archive, "Archives", Glyphs.Archive),
             new CategoryViewModel(FileCategory.Document, "Documents", Glyphs.Document),
+            new CategoryViewModel(FileCategory.Code, "Code", Glyphs.Code),
             new CategoryViewModel(FileCategory.Video, "Videos", Glyphs.Video),
             new CategoryViewModel(FileCategory.Model3D, "3D Models", Glyphs.Model3D),
             new CategoryViewModel(FileCategory.Vector, "Vectors", Glyphs.Vector),
@@ -95,6 +96,10 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Large preview of the selected image (or its thumbnail while that loads).</summary>
     [ObservableProperty]
     private System.Windows.Media.ImageSource? _detailImage;
+
+    /// <summary>The start of the selected code/text file, coloured in the details panel (null for other files).</summary>
+    [ObservableProperty]
+    private CodePreview? _detailCode;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(DeleteSelectedCommand), nameof(PreviewSelectedCommand), nameof(OpenSelectedCommand), nameof(OpenWithSelectedCommand), nameof(TogglePinSelectedCommand), nameof(BrowseSelectedCommand), nameof(SaveSelectedCommand))]
@@ -181,7 +186,22 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string VaultLocation => _vault.Paths.Root;
 
-    partial void OnSelectedCategoryChanged(CategoryViewModel value) => RefreshView();
+    partial void OnSelectedCategoryChanged(CategoryViewModel value)
+    {
+        RefreshView();
+        ShowLibrary();
+    }
+
+    /// <summary>
+    /// Clicking a LIBRARY category always shows that part of the library — also while a folder, zip,
+    /// Settings or Sessions is open in the middle (those close; the folder stays in the sidebar).
+    /// </summary>
+    internal void ShowLibrary()
+    {
+        if (Contents is not null) CloseContents();
+        if (IsSettingsOpen) CloseSettings();
+        if (IsSessionsOpen) IsSessionsOpen = false;
+    }
 
     partial void OnSearchTextChanged(string value)
     {
@@ -209,6 +229,36 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     partial void OnIsListViewChanged(bool value) => UpdateSettings(s => s with { IsListView = value });
+    // ===================== Tile size (slider above the tiles) =====================
+
+    private int? _tileSize;
+    private System.Windows.Threading.DispatcherTimer? _tileSaveTimer;
+
+    /// <summary>Tile width in pixels — the size slider above the tiles (library and inside zips/folders).</summary>
+    public double TileWidth
+    {
+        get => _tileSize ??= Settings.TileSize;
+        set
+        {
+            var size = (int)Math.Round(Math.Clamp(value, LimboSettings.MinTileSize, LimboSettings.MaxTileSize));
+            if (size == _tileSize) return;
+            _tileSize = size;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TileThumbHeight));
+            // The slider fires many times while dragging: save once it has been still for a moment.
+            _tileSaveTimer ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(500), System.Windows.Threading.DispatcherPriority.Background,
+                (_, _) => { _tileSaveTimer!.Stop(); UpdateSettings(s => s with { TileSize = _tileSize ?? s.TileSize }); },
+                System.Windows.Threading.Dispatcher.CurrentDispatcher);
+            _tileSaveTimer.Stop();
+            _tileSaveTimer.Start();
+        }
+    }
+
+    /// <summary>Thumbnail height of a tile (4:3, like photos).</summary>
+    public double TileThumbHeight => Math.Round(TileWidth * 0.75);
+
+    public double TileMin => LimboSettings.MinTileSize;
+    public double TileMax => LimboSettings.MaxTileSize;
 
     // ===================== Settings page, shortcuts & cleanup =====================
 
@@ -367,6 +417,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var version = ++_detailsVersion;
         DetailImage = item?.Thumbnail;
+        DetailCode = null;
         if (item is not null && (item.IsFolder || item.Item is { IsArchive: true, IndexState: IndexState.Indexed }))
         {
             // A folder shown from e.g. Downloads is counted live; stored folders and archives come from the database.
@@ -395,6 +446,16 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var extension = item.Item.Extension;
+        if (item.IsCodePreview)
+        {
+            var code = await Task.Run(() =>
+            {
+                try { return CodePreview.FromFile(path, extension, CodePreview.PanelBytes, CodePreview.PanelLines); }
+                catch { return null; }
+            });
+            if (version == _detailsVersion) DetailCode = code;
+            return;
+        }
         var image = await Task.Run(() => PreviewRenderer.Render(extension, path, null, 720));
         var description = await PreviewRenderer.DescribeAsync(extension, path);
         if (version != _detailsVersion) return; // selection changed meanwhile
@@ -422,7 +483,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         if (!visible.Contains(selected)) visible.Insert(0, selected);
         var sources = visible.Select(i => new ViewerSource(i.Name, $"{i.TypeLabel} · {i.SizeText}", i.Item.Extension,
-            () => FilePathOf(i.Item), () => null)).ToList();
+            () => FilePathOf(i.Item), () => null, () => _ = OpenWithAsync(i.Item, null, useDefault: true))).ToList();
         ShowViewer(sources, visible.IndexOf(selected));
     }
 
@@ -452,6 +513,41 @@ public sealed partial class MainViewModel : ObservableObject
             OpenFileExternally));
 
     private bool CanPreviewSelected() => SelectedItem is { CanPreview: true };
+
+    /// <summary>Copies the whole text of the selected code file (up to the preview limit) to the clipboard.</summary>
+    [RelayCommand]
+    private async Task CopyCodeSelected()
+    {
+        if (SelectedItem is not { IsCodePreview: true } item) return;
+        var path = FilePathOf(item.Item);
+        var code = await Task.Run(() => { try { return CodePreview.FromFile(path, item.Item.Extension); } catch { return null; } });
+        CopyCode(code, item.Name);
+    }
+
+    internal void CopyCode(CodePreview? code, string name)
+    {
+        if (code is not { IsBinary: false } || !TrySetClipboardText(code.Text))
+        {
+            StatusMessage = $"Couldn't copy the text of {name}.";
+            return;
+        }
+        StatusMessage = code.Truncated
+            ? $"Copied the first {code.LineCount:N0} lines of {name} (the file is larger than the preview limit)."
+            : $"Copied {code.LineCount:N0} line{(code.LineCount == 1 ? "" : "s")} of {name}.";
+    }
+
+    private static bool TrySetClipboardText(string text)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(text.Length == 0 ? " " : text);
+            return true;
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            return false; // clipboard busy in another app
+        }
+    }
 
     [RelayCommand(CanExecute = nameof(CanOpenSelected))]
     private async Task OpenSelected()
@@ -2239,7 +2335,7 @@ public sealed partial class MainViewModel : ObservableObject
     private bool CanKeepCopySelected() => !IsBusy && ActionItems.Count > 0 && ActionItems.All(i => i.IsLinked);
 
     /// <summary>The delete button's text: stored items leave LIMBOFILES; shown files go to the Recycle Bin.</summary>
-    public string DeleteSelectedLabel => ActionItems.Count > 0 && ActionItems.All(i => i.IsLinked) ? "Delete (Recycle Bin)" : "Delete from LIMBOFILES";
+    public string DeleteSelectedLabel => ActionItems.Count > 0 && ActionItems.All(i => i.IsLinked) ? "Recycle Bin" : "Delete";
 
     /// <summary>Settings → Saving: choose the folder the Save dialog starts in.</summary>
     internal bool PickDefaultSaveFolder()
@@ -2599,11 +2695,20 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnQuickSearchChanged(string value) => RefreshQuickResults();
 
-    [RelayCommand]
-    private void OpenQuickMenu()
+    /// <summary>What Enter (Activate), Ctrl+Enter (Open) and Shift+Enter (Reveal) do with the chosen quick-menu item.</summary>
+    public enum QuickAction { Activate, Open, Reveal }
+
+    /// <summary>A fresh quick list (pinned and recent, empty search) — used by the in-app menu and the floating one.</summary>
+    public void ResetQuickResults()
     {
         QuickSearch = "";
         RefreshQuickResults();
+    }
+
+    [RelayCommand]
+    private void OpenQuickMenu()
+    {
+        ResetQuickResults();
         IsQuickMenuOpen = true;
     }
 
@@ -2644,33 +2749,46 @@ public sealed partial class MainViewModel : ObservableObject
         QuickSelected = QuickResults[Math.Clamp(index + delta, 0, QuickResults.Count - 1)];
     }
 
-    /// <summary>Enter: preview images inside LIMBOFILES; anything else is shown in the main window.</summary>
+    /// <summary>Enter / double-click: open the item inside LIMBOFILES.</summary>
     [RelayCommand]
-    private void QuickActivate()
-    {
-        if (QuickSelected is not { } item) return;
-        IsQuickMenuOpen = false;
-        Reveal(item);
-        if (item.CanPreview) PreviewSelected();
-    }
+    private Task QuickActivate() => RunQuickActionFromOverlayAsync(QuickAction.Activate);
 
     /// <summary>Ctrl+Enter: open with the default Windows app.</summary>
     [RelayCommand]
-    private void QuickOpen()
-    {
-        if (QuickSelected is not { } item) return;
-        IsQuickMenuOpen = false;
-        Reveal(item);
-        if (item.CanOpen) _ = OpenSelected();
-    }
+    private Task QuickOpen() => RunQuickActionFromOverlayAsync(QuickAction.Open);
 
     /// <summary>Shift+Enter: just select it in the main window.</summary>
     [RelayCommand]
-    private void QuickReveal()
+    private Task QuickReveal() => RunQuickActionFromOverlayAsync(QuickAction.Reveal);
+
+    private Task RunQuickActionFromOverlayAsync(QuickAction action)
     {
-        if (QuickSelected is not { } item) return;
+        if (QuickSelected is not { } item) return Task.CompletedTask;
         IsQuickMenuOpen = false;
+        return RunQuickActionAsync(action, item);
+    }
+
+    /// <summary>
+    /// Acts on a quick-menu item. Activate: zips and folders open on their contents (a zip shown from e.g. Downloads
+    /// via a copy of just that zip), images / SVG / PDF / 3D open in the viewer, anything else is selected in the
+    /// main window (with "Open in" ready). Open: the default Windows app. Reveal: only select it.
+    /// </summary>
+    public async Task RunQuickActionAsync(QuickAction action, ItemViewModel item)
+    {
+        if (!Items.Contains(item)) return;
         Reveal(item);
+        switch (action)
+        {
+            case QuickAction.Activate when item.CanBrowse:
+                await BrowseSelected();
+                break;
+            case QuickAction.Activate when item.CanPreview:
+                PreviewSelected();
+                break;
+            case QuickAction.Open when item.CanOpen:
+                await OpenSelected();
+                break;
+        }
     }
 
     /// <summary>Ctrl+P: pin or unpin without leaving the quick menu.</summary>
@@ -2684,6 +2802,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void Reveal(ItemViewModel item)
     {
+        // Show the library list (not Settings, Sessions or an open zip) so the item is visible.
+        if (IsSettingsOpen) CloseSettings();
+        if (IsSessionsOpen) IsSessionsOpen = false;
+        if (Contents is not null) CloseContents();
         if (!_view.Contains(item))
         {
             SearchText = "";
