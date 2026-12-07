@@ -205,8 +205,9 @@
                             <Setter Property="Foreground" Value="{StaticResource Limbo.Text}" />
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.AccentSoft}" />
-                            <Setter Property="Foreground" Value="{StaticResource Limbo.Text}" />
+                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource Limbo.SidebarSelected}" />
+                            <Setter Property="Foreground" Value="{StaticResource Limbo.SidebarSelectedText}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -336,6 +337,45 @@
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Padding" Value="6,1" />
         <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+
+    <!-- Favourite star on a tile (DataContext = the item). Filled and always visible on favourites;
+         an outline that appears on hover or selection on the others. -->
+    <Style x:Key="Limbo.FavoriteStar" TargetType="Button">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="ToolTip" Value="{Binding FavoriteLabel}" />
+        <Setter Property="AutomationProperties.Name" Value="{Binding FavoriteLabel}" />
+        <Setter Property="Visibility" Value="Hidden" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{StaticResource Limbo.TagBg}" CornerRadius="4" Padding="4,3">
+                        <TextBlock x:Name="Glyph" Text="&#xE734;" Style="{StaticResource Limbo.Icon}" FontSize="11" Foreground="{StaticResource Limbo.TagText}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                            <Setter TargetName="Glyph" Property="Text" Value="&#xE735;" />
+                            <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource Limbo.Star}" />
+                        </DataTrigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource Limbo.Star}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
 </ResourceDictionary>

@@ -27,6 +27,10 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
     [NotifyPropertyChangedFor(nameof(Info))]
     private string? _contentsSummary;
 
+    /// <summary>Ctrl/Shift-clicked in the sidebar's Favorites, to drag or move several at once.</summary>
+    [ObservableProperty]
+    private bool _isFavoriteMarked;
+
     // Every displayed value derives from Item, so refresh them all.
     partial void OnItemChanged(VaultItem value) => OnPropertyChanged(string.Empty);
 
@@ -36,14 +40,25 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
     public long SizeBytes => Item.SizeBytes;
     public DateTime ImportedAtUtc => Item.ImportedAtUtc;
     public string Glyph => Glyphs.For(Item);
+
+    /// <summary>Coloured type icon, shown when there is no preview picture.</summary>
+    public ImageSource? TypeIcon => TypeIcons.For(Item);
     public string TypeLabel => Glyphs.Label(Item);
     public bool IsFolder => Item.Kind is ItemKind.Folder or ItemKind.Linked;
     public bool IsPinned => Item.IsPinned;
+
+    /// <summary>Starred: listed in the sidebar's Favorites section.</summary>
+    public bool IsFavorite => Item.IsFavorite;
+
+    public string FavoriteLabel => IsFavorite ? "Remove from Favorites" : "Add to Favorites";
 
     /// <summary>Shown from a folder on the PC (e.g. Downloads) where it is — not stored in LIMBOFILES.</summary>
     public bool IsLinked => Item.IsLinked;
 
     public bool IsStored => !IsLinked;
+
+    /// <summary>Tooltip on the name in the details panel.</summary>
+    public string RenameHint => IsLinked ? "Click to rename (F2) — renames the real file on your PC" : "Click to rename (F2) — the name in LIMBOFILES";
 
     /// <summary>"Downloads" for a file shown from C:\…\Downloads.</summary>
     public string? LinkedFolderName => IsLinked && Item.SourcePath is { } path ? Path.GetFileName(Path.GetDirectoryName(path)) : null;
@@ -103,6 +118,26 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
 
     public bool HasThumbnail => _thumbnail is not null;
 
+    /// <summary>FBX, GLB/GLTF, OBJ, STL or .blend: its tile shows a picture of the model.</summary>
+    public bool IsModelFile => !IsFolder && LimboFiles.Core.Models3D.ModelFormats.IsModel(Item.Extension);
+
+    private ModelThumbnails? Models => thumbnails?.Models;
+
+    /// <summary>A .blend without a proper picture: the details panel offers "Make preview" (Blender, in the background).</summary>
+    public bool CanMakePreview => Models is { } models && IsAvailable && !models.IsMaking(Id) && models.NeedsBlenderPreview(Id, Item.Extension);
+
+    public bool IsMakingPreview => Models?.IsMaking(Id) == true;
+
+    /// <summary>The picture changed (a view chosen in the 3D viewer, a Blender preview…): load it again.</summary>
+    public void RefreshThumbnail()
+    {
+        _thumbnailRequested = false;
+        OnPropertyChanged(nameof(Thumbnail));
+        OnPropertyChanged(nameof(CanMakePreview));
+        OnPropertyChanged(nameof(IsMakingPreview));
+        OnPropertyChanged(nameof(Info));
+    }
+
     public string? BadgeText => Item.State switch
     {
         ItemState.Deleting => "Pending delete",
@@ -123,6 +158,11 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
                 new("Size", $"{SizeText} ({Item.SizeBytes:N0} bytes)"),
             };
             if (Dimensions is not null) rows.Add(new("Dimensions", Dimensions));
+            if (IsModelFile && Models is { } models)
+            {
+                var picture = models.IsMaking(Id) ? "Blender is making one…" : models.Describe(Id, Item.Extension);
+                if (picture is not null) rows.Add(new("Thumbnail", picture));
+            }
             if (ContentsSummary is not null) rows.Add(new("Contains", ContentsSummary));
             if (Item.ExtractedBytes > 0) rows.Add(new("Extracted", SizeFormatter.Format(Item.ExtractedBytes) + " (inside LIMBOFILES)"));
             if (Item.IndexState == IndexState.Failed && Item.IndexError is { } error) rows.Add(new("Problem", error));
@@ -150,13 +190,15 @@ public sealed partial class ItemViewModel(VaultItem item, ThumbnailCache? thumbn
             var image = await cache.GetAsync(Item);
             if (image is null)
             {
-                // Couldn't be decoded: reflect that so Preview is disabled for this item.
-                if (cache.IsCandidate(Item)) Item = Item with { ThumbState = ThumbState.Failed };
+                // Couldn't be decoded: reflect that so Preview is disabled for this item. (3D files: their icon stays,
+                // and a later picture — Blender preview, chosen view — arrives through RefreshThumbnail.)
+                if (cache.IsCandidate(Item) && !cache.IsModelCandidate(Item)) Item = Item with { ThumbState = ThumbState.Failed };
                 return;
             }
             _thumbnail = image;
             OnPropertyChanged(nameof(Thumbnail));
             OnPropertyChanged(nameof(HasThumbnail));
+            if (IsModelFile) OnPropertyChanged(nameof(Info));
         }
         catch
         {

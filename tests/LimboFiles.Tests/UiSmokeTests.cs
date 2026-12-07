@@ -39,6 +39,9 @@ public class UiSmokeTests
             var choice = new LimboFiles.App.ChoiceWindow("Title", "Message", [new LimboFiles.App.Choice("A", "first"), new LimboFiles.App.Choice("B", "second")]);
             Assert.NotNull(choice.FindName("Choices"));
             choice.Close();
+            var input = new LimboFiles.App.InputWindow("New group", "Message", "", n => string.IsNullOrWhiteSpace(n) ? "empty" : null);
+            Assert.NotNull(input.FindName("ValueBox"));
+            input.Close();
 
             // The light theme must define exactly the same colour keys as the dark one, or a screen would crash on start.
             static HashSet<string> Keys(string name) =>

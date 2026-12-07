@@ -60,6 +60,8 @@ public sealed class VaultPaths
         Directory.CreateDirectory(VaultDir);
         Directory.CreateDirectory(StagingDir);
         Directory.CreateDirectory(ThumbsDir);
+        Directory.CreateDirectory(ModelThumbsDir);
+        Directory.CreateDirectory(ThumbViewsDir);
         Directory.CreateDirectory(LogsDir);
         Directory.CreateDirectory(SessionsDir);
     }
@@ -69,6 +71,25 @@ public sealed class VaultPaths
     public string ExtractedDir(string id) => Path.Combine(ItemDir(id), "extracted");
     public string StagingFile(string id) => Path.Combine(StagingDir, ValidateId(id) + ".partial");
     public string ThumbFile(string id) => Path.Combine(ThumbsDir, ValidateId(id) + ".jpg");
+
+    /// <summary>Pictures of 3D models made by LIMBOFILES (transparent PNG, regenerable cache).</summary>
+    public string ModelThumbsDir => Path.Combine(ThumbsDir, "Models");
+
+    /// <summary>Tile pictures the user chose ("Use this view as thumbnail") or had Blender make — kept, not a cache.</summary>
+    public string ThumbViewsDir => Path.Combine(ThumbsDir, "Views");
+
+    public string ModelThumbFile(string key) => Path.Combine(ModelThumbsDir, ValidateThumbKey(key) + ".png");
+
+    public string ThumbViewFile(string key, bool madeByBlender = false) =>
+        Path.Combine(ThumbViewsDir, ValidateThumbKey(key) + (madeByBlender ? ".blender.png" : ".png"));
+
+    /// <summary>An item id, optionally followed by "-" and 16 lowercase hex characters (a file inside a zip or folder).</summary>
+    public static bool IsValidThumbKey(string key) =>
+        key.Length >= 32 && IsValidId(key[..32])
+        && (key.Length == 32 || (key.Length == 49 && key[32] == '-' && key[33..].All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')));
+
+    private static string ValidateThumbKey(string key) =>
+        IsValidThumbKey(key) ? key : throw new UnsafePathException($"Invalid thumbnail key: '{key}'.");
 
     /// <summary>Full path of the stored original file of an item.</summary>
     public string OriginalFile(string id, string originalName)

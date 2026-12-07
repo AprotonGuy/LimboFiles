@@ -61,9 +61,15 @@ public sealed record LimboSettings
     public ViewerBackground ViewerBackground { get; init; } = ViewerBackground.Checkerboard;
 
     /// <summary>3D viewer background and lighting preset (names as shown in the viewer).</summary>
-    public string ModelBackground { get; init; } = "Dark";
+    public string ModelBackground { get; init; } = "Grey";
 
     public string ModelLight { get; init; } = "Studio";
+
+    /// <summary>
+    /// .blend files without a real preview (none, or a screenshot of the Blender window) get a picture rendered by
+    /// Blender in the background — invisible, one file at a time, never saving the file. On by default.
+    /// </summary>
+    public bool BlendPreviewsWithBlender { get; init; } = true;
 
     /// <summary>Folder the Save dialog opens in (the last one used).</summary>
     public string? LastSaveFolder { get; init; }
@@ -73,6 +79,63 @@ public sealed record LimboSettings
     /// Each storage location has its own list.
     /// </summary>
     public IReadOnlyList<string> LinkedFolders { get; init; } = [];
+
+    /// <summary>
+    /// Favourite (starred) files and folders shown from those folders, by full path. Stored items keep their star in the
+    /// database instead. Each storage location has its own list.
+    /// </summary>
+    public IReadOnlyList<string> FavoritePaths { get; init; } = [];
+
+    /// <summary>The user's folders inside Favorites (in their order). Favourites not in any group are listed below them.</summary>
+    public IReadOnlyList<FavoriteGroup> FavoriteGroups { get; init; } = [];
+}
+
+/// <summary>
+/// A folder inside Favorites. <see cref="Members"/> holds <see cref="FavoriteKeys"/> ("id:…" for stored items,
+/// "path:…" for files shown from a folder). <see cref="Collapsed"/> remembers whether it is closed in the sidebar.
+/// </summary>
+public sealed record FavoriteGroup(string Name, IReadOnlyList<string> Members, bool Collapsed = false);
+
+public static class FavoriteKeys
+{
+    public static string ForItem(string id) => "id:" + id;
+
+    public static string ForPath(string path) => "path:" + path;
+
+    /// <summary>Same item? Paths compare like Windows does (capitals and a trailing \ don't matter).</summary>
+    public static bool Same(string a, string b)
+    {
+        if (a.StartsWith("path:", StringComparison.Ordinal) && b.StartsWith("path:", StringComparison.Ordinal))
+            return string.Equals(Path.TrimEndingDirectorySeparator(a[5..]), Path.TrimEndingDirectorySeparator(b[5..]), StringComparison.OrdinalIgnoreCase);
+        return string.Equals(a, b, StringComparison.Ordinal);
+    }
+
+    /// <summary>The group name problem, or null when the name can be used.</summary>
+    public static string? GroupNameProblem(string? name, IEnumerable<FavoriteGroup> existing, string? except = null)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "The name can't be empty.";
+        name = name.Trim();
+        if (name.Length > 60) return "The name is too long (60 characters at most).";
+        if (existing.Any(g => string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)
+                              && !string.Equals(g.Name, except, StringComparison.OrdinalIgnoreCase)))
+            return $"There is already a group called “{name}”.";
+        return null;
+    }
+
+    /// <summary>Takes a key out of every group and, unless <paramref name="toGroup"/> is null, adds it to that group.</summary>
+    public static IReadOnlyList<FavoriteGroup> Move(IReadOnlyList<FavoriteGroup> groups, string key, string? toGroup) =>
+        groups.Select(g =>
+        {
+            var members = g.Members.Where(m => !Same(m, key)).ToList();
+            if (toGroup is not null && string.Equals(g.Name, toGroup, StringComparison.OrdinalIgnoreCase)) members.Add(key);
+            return g with { Members = members };
+        }).ToList();
+
+    /// <summary>A renamed file keeps its place in its group.</summary>
+    public static IReadOnlyList<FavoriteGroup> Replace(IReadOnlyList<FavoriteGroup> groups, string oldKey, string newKey) =>
+        groups.Select(g => g.Members.Any(m => Same(m, oldKey))
+            ? g with { Members = g.Members.Select(m => Same(m, oldKey) ? newKey : m).ToList() }
+            : g).ToList();
 }
 
 /// <summary>Loads and saves settings safely: a damaged file never stops LIMBOFILES and is kept for inspection.</summary>

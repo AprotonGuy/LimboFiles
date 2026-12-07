@@ -205,14 +205,38 @@ public class LocationsAndLinkedFolderTests
     }
 
     [Fact]
-    public void Storage_folders_drives_and_missing_folders_can_not_be_shown()
+    public void Storage_folders_and_missing_folders_can_not_be_shown_but_drives_can()
     {
         using var env = new TestEnv();
         Assert.NotNull(LinkedFolder.CheckFolder(env.Paths.VaultDir, env.Paths));
-        Assert.NotNull(LinkedFolder.CheckFolder(Path.GetDirectoryName(env.Root)!, env.Paths));
+        Assert.NotNull(LinkedFolder.CheckFolder(env.Root, env.Paths));
         Assert.NotNull(LinkedFolder.CheckFolder(Path.Combine(env.OutsideDir, "missing"), env.Paths));
-        Assert.NotNull(LinkedFolder.CheckFolder(Path.GetPathRoot(env.OutsideDir)!, env.Paths));
+        Assert.Null(LinkedFolder.CheckFolder(Path.GetPathRoot(env.OutsideDir)!, env.Paths));
+        Assert.Null(LinkedFolder.CheckFolder(Path.GetDirectoryName(env.Root)!, env.Paths));
         Assert.Null(LinkedFolder.CheckFolder(MakeFolder(env), env.Paths));
+    }
+
+    [Fact]
+    public void A_folder_around_the_storage_hides_it_and_can_not_delete_it()
+    {
+        using var env = new TestEnv();
+        var around = Path.GetDirectoryName(env.Root)!;
+        var storageName = Path.GetFileName(env.Root);
+        Assert.DoesNotContain(LinkedFolder.Enumerate(around, env.Root), e => e.Path.Split('/')[0].Equals(storageName, StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(LinkedFolder.ListTopLevel(around, env.Root), i => string.Equals(i.SourcePath, env.Root, StringComparison.OrdinalIgnoreCase));
+        Assert.True(LinkedFolder.HoldsStorage(env.Root, env.Paths));
+        Assert.True(LinkedFolder.HoldsStorage(around, env.Paths));
+        Assert.True(LinkedFolder.HoldsStorage(Path.GetPathRoot(env.Root)!, env.Paths));
+        Assert.False(LinkedFolder.HoldsStorage(MakeFolder(env), env.Paths));
+    }
+
+    [Fact]
+    public void Paths_inside_a_whole_drive_resolve()
+    {
+        var drive = Path.GetPathRoot(Path.GetTempPath())!;
+        Assert.Equal(Path.Combine(drive, "Users", "x.txt"), LinkedFolder.FullPath(drive, "Users/x.txt"));
+        Assert.Throws<LimboFiles.Core.Vault.UnsafePathException>(() => LinkedFolder.FullPath(drive, ".."));
+        Assert.Throws<LimboFiles.Core.Vault.UnsafePathException>(() => LinkedFolder.FullPath(drive, ""));
     }
 
     [Fact]

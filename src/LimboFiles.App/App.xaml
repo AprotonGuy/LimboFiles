@@ -10,6 +10,8 @@
                 <!-- First: the colour tokens (swapped for Tokens.Light.xaml at start-up when the light theme is chosen). -->
                 <ResourceDictionary Source="Themes/Tokens.Dark.xaml" />
                 <ResourceDictionary Source="Themes/LimboTheme.xaml" />
+                <!-- Coloured file-type icons (tiles and rows without a preview, and zips). -->
+                <ResourceDictionary Source="Themes/TypeIcons.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <!-- Brand accent for Windows 11 controls. These must live here (not in a merged dictionary):

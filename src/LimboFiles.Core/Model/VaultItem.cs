@@ -20,7 +20,8 @@ public sealed record VaultItem(
     bool IsPinned = false,
     string? SourcePath = null,
     IndexState IndexState = IndexState.None,
-    string? IndexError = null)
+    string? IndexError = null,
+    bool IsFavorite = false)
 {
     public bool IsBrowsable => Kind is ItemKind.Folder or ItemKind.Linked || IsArchive || IsLinkedArchive;
 

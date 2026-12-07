@@ -51,6 +51,8 @@ public sealed class LimboVault
         Cleanup = new CleanupService(Items, Delete, log);
         Export = new ExportService(paths, Items, Archives, Journal, log);
         Removal = new RemovalService(Items, Delete, Workspace, log);
+        Rename = new RenameService(paths, Items, Journal, log);
+        Replace = new ReplaceService(paths, Items, Journal, log);
     }
 
     public VaultPaths Paths { get; }
@@ -68,6 +70,8 @@ public sealed class LimboVault
     public CleanupService Cleanup { get; }
     public ExportService Export { get; }
     public RemovalService Removal { get; }
+    public RenameService Rename { get; }
+    public ReplaceService Replace { get; }
 
     public static LimboVault Open(VaultPaths paths, ILimboLog log, VaultOptions? options = null)
     {

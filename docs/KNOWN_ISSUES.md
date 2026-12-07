@@ -10,7 +10,6 @@ Honest list of what does not work (yet). Updated each step.
 | 4 | Import | Dropping images straight from a web browser (not a saved file) isn't supported. | Later |
 | 5 | Import | When the PC loses power mid-import, the partial copy is discarded at next start (original untouched) — the user must import again. | By design |
 | 6 | Move | Originals on network drives can't go to the Recycle Bin and are deleted after verification (the confirm dialog says so). | By design |
-| 8 | Thumbnails | Video, PSD and 3D files show type icons only (no 3D thumbnails yet). | Step G (opt-in rich thumbnails) |
 | 10 | Quick menu | The shortcut (Ctrl+Alt+L) works only while LIMBOFILES runs — now in the tray and started with Windows by default. On keyboards where AltGr acts as Ctrl+Alt (e.g. US-International), Ctrl+Alt+L also catches AltGr+L (ø); pick another shortcut in Settings if you type that. The real key press while another app is in front, the tray clicks and drag-out from the small menu were not tested by automation (simulated with the shortcut's Windows message). | Your test |
 | 12 | Theme | Windows' own dialogs (file pickers, confirmations) follow Windows' theme, not the LIMBOFILES palette. | Step G (custom dialogs) |
 | 16 | Archives | **RAR support is untested**: RAR files can't be created without WinRAR, so no RAR sample exists in the tests. 7Z, ZIP, TAR, TAR.GZ and GZ are tested. | Test with a real RAR file |
@@ -63,12 +62,23 @@ Honest list of what does not work (yet). Updated each step.
 | 69 | Code | HTML is shown as code only; a "page view" (rendered without scripts or internet) is not built yet. | Later (stage 2 of the mockup) |
 | 70 | Code | Colouring is a simple per-line approximation (no full parser): unusual constructs, e.g. JavaScript regex literals, template strings over several lines or HTML with embedded `<style>`/`<script>`, may be coloured imperfectly. Line counts include the empty line after a final line break, like most editors. | Accepted |
 | 71 | Code | Files over 4 MB get no code preview (open them in an app); the inspector box shows the first 300 lines. The light theme's code colours are not checked by eye. | Accepted / your test |
+| 72 | 3D pictures | The hidden 3D render gives up after 45 s per model and Blender after 3 minutes; such files keep their type icon (or the picture saved in the .blend). Use *Make preview* to try Blender again. | — |
+| 73 | 3D pictures | Blender renders in Workbench (fast, plain colours, image textures where the material has one) — not your EEVEE/Cycles look. Use the 3D viewer's *Use this view as thumbnail* for GLB/FBX/OBJ…; for .blend this is the only automatic option. | By design |
+| 74 | 3D pictures | Background Blender renders were tested with Blender 5.2 only, on .blend files without linked libraries. .blend files are opened with scripts disabled. | Your test |
+| 75 | 3D pictures | Video and PSD tiles still show type icons. | Later |
+| 76 | 3D | Still not viewable: 3DS, USD, MAX/MA/MB, C4D, SKP (they are 3D Models but only get a type icon; Open sends them to an app). Collada animations are counted, not played. | Later |
+| 77 | Folders | A very big folder (a whole drive) lists only its first 50,000 files and folders; deeper folders can be incomplete and search inside it only finds those. Add the sub-folder you need under FOLDERS to see all of it. The library tiles of a drive's top-level folders show sizes counted from at most 10,000 files each. | Later |
 | 13 | Dev | Repo on a network share: builds go to `%USERPROFILE%\LIMBOFILES-dev-build`, git needs `safe.directory`. | — |
 
 ## Fixed
 
 | Area | Issue | Fixed in |
 |---|---|---|
+| Thumbnails | (#8) 3D files showed type icons only; now a picture of the model on tiles, also inside zips and folders | v0.3.7 |
+| 3D pictures | Blender renders came out almost black (Blender's engine list only reports the current engine, so Workbench was never chosen) — caught in testing, never released | v0.3.7 |
+| 3D viewer | (your report) DAE files couldn't be previewed and had no tile picture; PLY the same | v0.3.8 |
+| 3D viewer | Lamps inside model files (e.g. Blender's default lamp in a .dae) washed models out to white; Studio light made all colours pale | v0.3.8 |
+| Folders | (your report) A whole drive, or a folder containing LIMBOFILES' storage, couldn't be added under FOLDERS ("A whole drive is too big to show") | v0.3.8 |
 | Search box | Two clear (×) buttons overlapped | Phase 2 |
 | Icon | (#50) The app icon was a placeholder "L"; now your ghost-file logo everywhere (exe, windows, taskbar, tray, shortcuts) | v0.3.2 |
 | Preview | Enabled for images that can't be decoded | Phase 2 |

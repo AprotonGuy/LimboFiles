@@ -85,9 +85,8 @@
                                 </Grid.ColumnDefinitions>
                                 <Grid Width="34" Height="34" HorizontalAlignment="Left">
                                     <Border Background="{StaticResource Limbo.TileArt}" CornerRadius="6" />
-                                    <TextBlock Text="{Binding Glyph}" Style="{StaticResource Limbo.Icon}" FontSize="16"
-                                               HorizontalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}"
-                                               Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToCollapsed}}" />
+                                    <Image Source="{Binding TypeIcon}" Width="26" Height="26" Stretch="Uniform"
+                                           Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToCollapsed}}" />
                                     <Border CornerRadius="6">
                                         <Border.Background>
                                             <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />

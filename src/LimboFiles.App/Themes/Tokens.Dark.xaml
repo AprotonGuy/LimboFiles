@@ -33,17 +33,27 @@
     <SolidColorBrush x:Key="Limbo.Primary" Color="{StaticResource Brand.Accent}" />       <!-- primary buttons -->
     <SolidColorBrush x:Key="Limbo.OnPrimary" Color="#FFFFFF" />                           <!-- text on primary buttons -->
     <SolidColorBrush x:Key="Limbo.AccentSoft" Color="#46464A" />                          <!-- selected rows (grey, like the references) -->
+    <SolidColorBrush x:Key="Limbo.SidebarSelected" Color="#9CC3FA" />                     <!-- selected sidebar entry (light blue) -->
+    <SolidColorBrush x:Key="Limbo.SidebarSelectedText" Color="#0E1E36" />                 <!-- text and icon on that light blue -->
     <SolidColorBrush x:Key="Limbo.AccentTint" Color="#243D86F0" />                        <!-- blue wash: "inside a zip" bar, drag hint -->
     <SolidColorBrush x:Key="Limbo.Danger" Color="{StaticResource Brand.Danger}" />
     <SolidColorBrush x:Key="Limbo.DangerSoft" Color="#3A2426" />
     <SolidColorBrush x:Key="Limbo.DangerBorder" Color="#5C3033" />
     <SolidColorBrush x:Key="Limbo.TagBg" Color="#99000000" />                             <!-- file-type tags on thumbnails -->
     <SolidColorBrush x:Key="Limbo.TagText" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Limbo.Star" Color="#F5C542" />                                <!-- favourite star -->
+
     <SolidColorBrush x:Key="Limbo.Overlay" Color="#B3000000" />
     <SolidColorBrush x:Key="Limbo.OverlayPanel" Color="#333D86F0" />
     <!-- Code preview colours (read-only code view in the details panel and the Preview window) -->
     <SolidColorBrush x:Key="Code.Bg" Color="#19191A" />
     <SolidColorBrush x:Key="Code.LineNumber" Color="#6E6E74" />
+    <!-- Text comparison: red = only on the left / changed, green = only on the right / new; the stronger shade marks the changed words -->
+    <SolidColorBrush x:Key="Diff.RemovedBg" Color="#3A2426" />
+    <SolidColorBrush x:Key="Diff.RemovedText" Color="#6B3036" />
+    <SolidColorBrush x:Key="Diff.AddedBg" Color="#1E3527" />
+    <SolidColorBrush x:Key="Diff.AddedText" Color="#2F6440" />
+    <SolidColorBrush x:Key="Diff.Filler" Color="#202022" />
     <SolidColorBrush x:Key="Code.Selection" Color="#663D86F0" />
     <SolidColorBrush x:Key="Code.Match" Color="#733D86F0" />
     <SolidColorBrush x:Key="Code.Comment" Color="#8E8E94" />

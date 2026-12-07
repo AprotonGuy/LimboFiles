@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-ysRZfogXlxawiIWfKBuUvk70uo71lbSjpW3k4AQhWl8='; worker-src blob: 'self'; connect-src https://model.limbofiles 'self' blob: data:; img-src https://model.limbofiles blob: data:; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>LIMBOFILES 3D compare</title>
+  <link rel="stylesheet" href="compare.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
+  <script type="module" src="compare.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div id="heads">
+      <div class="head" id="head0">
+        <div class="name" id="name0"></div>
+        <div class="stats" id="stats0"></div>
+      </div>
+      <div class="head" id="head1">
+        <div class="name" id="name1"></div>
+        <div class="stats" id="stats1"></div>
+      </div>
+    </div>
+
+    <div id="stage" tabindex="-1">
+      <div id="divider"></div>
+      <div class="pane-overlay" id="overlay0">
+        <div class="box" id="box0">
+          <div class="title" id="title0">Loading model…</div>
+          <div class="text" id="text0"></div>
+          <div class="hint" id="hint0"></div>
+        </div>
+      </div>
+      <div class="pane-overlay right" id="overlay1">
+        <div class="box" id="box1">
+          <div class="title" id="title1">Loading model…</div>
+          <div class="text" id="text1"></div>
+          <div class="hint" id="hint1"></div>
+        </div>
+      </div>
+      <div id="keys">One camera for both · left drag rotate · right drag pan · wheel zoom · R reset · F fit · M match size · W wireframe · G grid · B background · L light · S swap</div>
+    </div>
+
+    <div id="toolbar">
+      <div class="group">
+        <span id="sizeNote"></span>
+      </div>
+      <div class="spacer"></div>
+      <div class="group">
+        <button data-action="reset" title="Reset camera (R)">Reset</button>
+        <button data-action="fit" title="Fit both models to view (F)">Fit</button>
+        <button id="matchButton" data-action="match" title="On: both models shown at the same size. Off: real size relative to each other (M)">Match size</button>
+        <button id="wireButton" data-action="wireframe" title="Solid / wireframe (W)">Wireframe</button>
+        <button id="gridButton" data-action="grid" title="Grid (G)">Grid</button>
+        <button id="bgButton" data-action="background" title="Background (B)">Background</button>
+        <button id="lightButton" data-action="light" title="Lighting preset (L)">Light</button>
+        <button data-action="swap" title="Swap left and right (S)">Swap</button>
+        <button data-action="close" title="Close (Esc)">Close</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

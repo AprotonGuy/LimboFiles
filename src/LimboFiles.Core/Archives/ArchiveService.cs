@@ -62,7 +62,7 @@ public sealed class ArchiveService
     public IReadOnlyList<ItemEntry> GetEntries(VaultItem item, CancellationToken ct = default)
     {
         // A linked folder (e.g. Downloads) is read live from disk — nothing is stored.
-        if (item.Kind == ItemKind.Linked) return Linked.LinkedFolder.Enumerate(item.SourcePath!, ct);
+        if (item.Kind == ItemKind.Linked) return Linked.LinkedFolder.Enumerate(item.SourcePath!, _paths.Root, ct);
         // An archive shown from a folder is never read in place: the app takes a copy into LIMBOFILES first.
         if (item.Kind == ItemKind.LinkedFile)
             throw new ArchiveException("This archive is shown from a folder on your PC. Open it from the library so LIMBOFILES can take a copy first.");
@@ -98,10 +98,23 @@ public sealed class ArchiveService
 
     internal sealed record RawEntry(string? Key, bool IsDirectory, long Size, long Packed, DateTime? Modified, bool IsEncrypted, string? LinkTarget);
 
-    private List<RawEntry> ReadRawEntries(VaultItem item, CancellationToken ct)
+    /// <summary>
+    /// The file list for the details panel when an archive or folder is selected. A zip shown from a folder on the PC
+    /// (e.g. Downloads) is only read where it is — read-only, sharing it with other programs — and nothing is stored;
+    /// opening it still takes a copy first, as before.
+    /// </summary>
+    public IReadOnlyList<ItemEntry> PeekEntries(VaultItem item, CancellationToken ct = default)
+    {
+        if (!item.IsLinkedArchive) return GetEntries(item, ct);
+        using var stream = new FileStream(item.SourcePath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.RandomAccess);
+        return BuildEntries(ReadRawEntries(item, ct, stream), FallbackName(item), _limits);
+    }
+
+    private List<RawEntry> ReadRawEntries(VaultItem item, CancellationToken ct, Stream? source = null)
     {
         var list = new List<RawEntry>();
-        using var stream = OpenArchiveFile(item);
+        using var owned = source is null ? OpenArchiveFile(item) : null;
+        var stream = source ?? owned!;
 
         void Add(IEntry entry)
         {

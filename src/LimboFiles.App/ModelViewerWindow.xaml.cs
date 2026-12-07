@@ -8,8 +8,12 @@ using Microsoft.Web.WebView2.Core;
 
 namespace LimboFiles.App;
 
-/// <summary>One 3D model the viewer can show. <see cref="Create"/> builds the file source when it is displayed.</summary>
-public sealed record ModelItem(string Name, string Extension, long SizeBytes, Func<IModelFileSource> Create, Action OpenExternally);
+/// <summary>
+/// One 3D model the viewer can show. <see cref="Create"/> builds the file source when it is displayed.
+/// <see cref="ThumbnailKey"/> names its library tile picture ("Use this view as thumbnail"); null: no tile to set.
+/// </summary>
+public sealed record ModelItem(string Name, string Extension, long SizeBytes, Func<IModelFileSource> Create, Action OpenExternally,
+    string? ThumbnailKey = null);
 
 public sealed record ModelViewerOptions(
     string Background,
@@ -17,7 +21,8 @@ public sealed record ModelViewerOptions(
     Action<string?, string?> SaveLook,
     Action<string, string> OpenExternally,
     string WebViewDataFolder,
-    ILimboLog Log);
+    ILimboLog Log,
+    Services.ModelThumbnails? Thumbnails = null);
 
 /// <summary>
 /// Hosts the local three.js viewer (Viewer3D\index.html) in WebView2. The page and its libraries are served
@@ -45,45 +50,12 @@ public partial class ModelViewerWindow : Window
         Closed += (_, _) => Web.Dispose();
     }
 
-    private static string ViewerFolder => Path.Combine(AppContext.BaseDirectory, "Viewer3D");
-
     private async Task InitializeAsync()
     {
         try
         {
-            if (!File.Exists(Path.Combine(ViewerFolder, "index.html")))
-                throw new FileNotFoundException("The 3D viewer files are missing from the LIMBOFILES folder.");
-
-            Directory.CreateDirectory(_options.WebViewDataFolder);
-            _environment = await CoreWebView2Environment.CreateAsync(null, _options.WebViewDataFolder);
-            await Web.EnsureCoreWebView2Async(_environment);
-            var core = Web.CoreWebView2;
-
-            var settings = core.Settings;
-            settings.AreDevToolsEnabled = false;
-            settings.AreDefaultContextMenusEnabled = false;
-            settings.AreDefaultScriptDialogsEnabled = false;
-            settings.AreHostObjectsAllowed = false;
-            settings.AreBrowserAcceleratorKeysEnabled = false; // no Ctrl+P / F5 / Ctrl+F browser behaviour
-            settings.IsStatusBarEnabled = false;
-            settings.IsZoomControlEnabled = false;
-            settings.IsGeneralAutofillEnabled = false;
-            settings.IsPasswordAutosaveEnabled = false;
-            settings.IsSwipeNavigationEnabled = false;
-            settings.IsWebMessageEnabled = true;
-
-            core.SetVirtualHostNameToFolderMapping(ViewerRequestPolicy.AppHost, ViewerFolder, CoreWebView2HostResourceAccessKind.Deny);
-            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested += OnWebResourceRequested;
-            core.NavigationStarting += (_, e) =>
-            {
-                if (ViewerRequestPolicy.Classify(e.Uri).Decision != ViewerRequestPolicy.Decision.AllowViewerApp) e.Cancel = true;
-            };
-            core.NewWindowRequested += (_, e) => e.Handled = true;
-            core.DownloadStarting += (_, e) => e.Cancel = true;
-            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-            core.WebMessageReceived += OnWebMessage;
-
+            _environment = await Services.ModelWebHost.InitializeAsync(Web, _options.WebViewDataFolder, () => _current, _options.Log);
+            Web.CoreWebView2.WebMessageReceived += OnWebMessage;
             Show(_index);
         }
         catch (WebView2RuntimeNotFoundException)
@@ -126,46 +98,9 @@ public partial class ModelViewerWindow : Window
             $"count={_models.Count}",
             $"bg={Uri.EscapeDataString(_options.Background)}",
             $"light={Uri.EscapeDataString(_options.Light)}");
-        Web.CoreWebView2.Navigate($"https://{ViewerRequestPolicy.AppHost}/index.html?{query}");
-    }
-
-    /// <summary>Serves model files from the current source; blocks everything that isn't LIMBOFILES' own.</summary>
-    private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
-    {
-        var (decision, path) = ViewerRequestPolicy.Classify(e.Request.Uri);
-        if (decision == ViewerRequestPolicy.Decision.AllowViewerApp) return; // page, scripts, styles from the app folder
-
-        if (decision == ViewerRequestPolicy.Decision.Block || path is null || _current is null)
-        {
-            if (decision == ViewerRequestPolicy.Decision.Block)
-                _options.Log.Warn($"3D viewer blocked a request to {SafeHost(e.Request.Uri)} (only LIMBOFILES' own files are allowed).");
-            e.Response = _environment!.CreateWebResourceResponse(null, 403, "Blocked by LIMBOFILES", "");
-            return;
-        }
-
-        // Reading from an archive can take a moment: do it off the UI thread.
-        var deferral = e.GetDeferral();
-        var source = _current;
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                return source.Open(path);
-            }
-            catch (Exception ex)
-            {
-                _options.Log.Warn($"3D viewer could not read '{path}': {ex.Message}");
-                return null;
-            }
-        }).ContinueWith(task =>
-        {
-            var stream = task.Result;
-            e.Response = stream is null
-                ? _environment!.CreateWebResourceResponse(null, 404, "Not found", "")
-                : _environment!.CreateWebResourceResponse(stream, 200, "OK",
-                    $"Content-Type: {ViewerRequestPolicy.ContentType(path)}\r\nAccess-Control-Allow-Origin: https://{ViewerRequestPolicy.AppHost}\r\nCache-Control: no-store");
-            deferral.Complete();
-        }, TaskScheduler.FromCurrentSynchronizationContext());
+        if (model.ThumbnailKey is { } key && _options.Thumbnails is { } thumbnails)
+            query += $"&thumbnail={(thumbnails.HasView(key) ? "view" : "auto")}";
+        Web.CoreWebView2.Navigate(Services.ModelWebHost.PageUrl(query));
     }
 
     private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -187,6 +122,18 @@ public partial class ModelViewerWindow : Window
                     _options.SaveLook(
                         root.TryGetProperty("background", out var bg) ? bg.GetString() : null,
                         root.TryGetProperty("light", out var light) ? light.GetString() : null);
+                    break;
+                case "thumbnail":
+                    // "Use this view as thumbnail": a transparent PNG of the current camera view.
+                    if (_models[_index].ThumbnailKey is { } key && _options.Thumbnails is { } thumbnails
+                        && Services.ModelWebHost.DecodePngDataUrl(root.GetProperty("data").GetString()) is { } png)
+                        thumbnails.SaveView(key, png);
+                    break;
+                case "thumbnailReset":
+                    if (_models[_index].ThumbnailKey is { } resetKey) _options.Thumbnails?.ResetView(resetKey);
+                    break;
+                case "compare":
+                    ShowCompareMenu(new Rect(Number(root, "x"), Number(root, "y"), Number(root, "width"), Number(root, "height")));
                     break;
                 case "error":
                     _options.Log.Warn($"3D viewer: '{_models[_index].Name}' failed: {root.GetProperty("message").GetString()}");
@@ -216,11 +163,35 @@ public partial class ModelViewerWindow : Window
         }
     }
 
-    private static string SafeHost(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? $"{uri.Scheme}://{uri.Host}" : "an invalid address";
-
     private void ShowMessage(string text)
     {
         MessageText.Text = text;
         MessagePanel.Visibility = Visibility.Visible;
+    }
+
+    private static double Number(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.TryGetDouble(out var number) ? number : 0;
+
+    /// <summary>"Compare with…": another model from this list or a model file on the PC, next to the current one.</summary>
+    private void ShowCompareMenu(Rect button)
+    {
+        if (_models.Count == 0) return;
+        var current = _models[_index];
+        if (!ModelCompareWindow.CanCompare(current.Extension)) return;
+        var others = _models.Where((m, i) => i != _index && ModelCompareWindow.CanCompare(m.Extension))
+            .Select(m => new CompareMenu.Choice(m.Name, () => OpenCompare(current, m))).ToList();
+        CompareMenu.Show(Web, button, current.Name, others, ModelCompareWindow.CanCompare, path =>
+        {
+            var name = Path.GetFileName(path);
+            OpenCompare(current, new ModelItem(name, LimboFiles.Core.Model.FileCategorizer.NormalizeExtension(path), new FileInfo(path).Length,
+                () => new SingleFileModelSource(path), () => _options.OpenExternally(name, path)));
+        });
+    }
+
+    private void OpenCompare(ModelItem left, ModelItem right)
+    {
+        var window = new ModelCompareWindow(left, right, _options) { Owner = Owner };
+        window.Show();
+        window.Activate();
     }
 }

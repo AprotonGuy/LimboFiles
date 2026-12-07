@@ -4,7 +4,7 @@ using LimboFiles.Core.Vault;
 
 namespace LimboFiles.Core.Models3D;
 
-public enum ModelFormat { None, Glb, Gltf, Obj, Stl, Fbx, Blend }
+public enum ModelFormat { None, Glb, Gltf, Obj, Stl, Fbx, Blend, Dae, Ply }
 
 public static class ModelFormats
 {
@@ -16,6 +16,8 @@ public static class ModelFormats
         "stl" => ModelFormat.Stl,
         "fbx" => ModelFormat.Fbx,
         "blend" => ModelFormat.Blend,
+        "dae" => ModelFormat.Dae,
+        "ply" => ModelFormat.Ply,
         _ => ModelFormat.None,
     };
 
@@ -157,6 +159,30 @@ public sealed class ArchiveModelSource : IModelFileSource
     }
 }
 
+/// <summary>
+/// Two models for the side-by-side compare: the left one's files are served under "a/", the right one's under "b/".
+/// Each side can only reach its own files; anything without one of those prefixes is refused.
+/// </summary>
+public sealed class PairModelSource(IModelFileSource left, IModelFileSource right) : IModelFileSource
+{
+    public const string LeftPrefix = "a/";
+    public const string RightPrefix = "b/";
+
+    public string LeftPath => LeftPrefix + left.MainPath;
+    public string RightPath => RightPrefix + right.MainPath;
+
+    public string MainPath => LeftPath;
+    public long MainSize => left.MainSize;
+
+    public Stream? Open(string relativePath)
+    {
+        var path = (relativePath ?? "").Replace('\\', '/');
+        if (path.StartsWith(LeftPrefix, StringComparison.OrdinalIgnoreCase)) return left.Open(path[LeftPrefix.Length..]);
+        if (path.StartsWith(RightPrefix, StringComparison.OrdinalIgnoreCase)) return right.Open(path[RightPrefix.Length..]);
+        return null;
+    }
+}
+
 /// <summary>Which web requests the 3D viewer may make. Everything else (internet, other files) is blocked.</summary>
 public static class ViewerRequestPolicy
 {
@@ -189,6 +215,7 @@ public static class ViewerRequestPolicy
         ".tga" => "image/x-tga",
         ".ktx2" => "image/ktx2",
         ".mtl" or ".obj" => "text/plain",
+        ".dae" => "model/vnd.collada+xml",
         _ => "application/octet-stream",
     };
 }

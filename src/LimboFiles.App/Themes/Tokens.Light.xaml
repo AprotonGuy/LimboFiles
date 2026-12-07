@@ -32,17 +32,27 @@
     <SolidColorBrush x:Key="Limbo.Primary" Color="{StaticResource Brand.Accent}" />
     <SolidColorBrush x:Key="Limbo.OnPrimary" Color="#FFFFFF" />
     <SolidColorBrush x:Key="Limbo.AccentSoft" Color="#DCDCE0" />
+    <SolidColorBrush x:Key="Limbo.SidebarSelected" Color="#BCD7FC" />
+    <SolidColorBrush x:Key="Limbo.SidebarSelectedText" Color="#0E1E36" />
     <SolidColorBrush x:Key="Limbo.AccentTint" Color="#1A2F6FDB" />
     <SolidColorBrush x:Key="Limbo.Danger" Color="{StaticResource Brand.Danger}" />
     <SolidColorBrush x:Key="Limbo.DangerSoft" Color="#FBE9EA" />
     <SolidColorBrush x:Key="Limbo.DangerBorder" Color="#EBBDC0" />
     <SolidColorBrush x:Key="Limbo.TagBg" Color="#99000000" />
     <SolidColorBrush x:Key="Limbo.TagText" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Limbo.Star" Color="#E0A800" />
+
     <SolidColorBrush x:Key="Limbo.Overlay" Color="#8C3A3A40" />
     <SolidColorBrush x:Key="Limbo.OverlayPanel" Color="#332F6FDB" />
     <!-- Code preview colours (read-only code view in the details panel and the Preview window) -->
     <SolidColorBrush x:Key="Code.Bg" Color="#FFFFFF" />
     <SolidColorBrush x:Key="Code.LineNumber" Color="#8A8A90" />
+    <!-- Text comparison: red = only on the left / changed, green = only on the right / new; the stronger shade marks the changed words -->
+    <SolidColorBrush x:Key="Diff.RemovedBg" Color="#FDE7E9" />
+    <SolidColorBrush x:Key="Diff.RemovedText" Color="#F6B9C0" />
+    <SolidColorBrush x:Key="Diff.AddedBg" Color="#E2F5E7" />
+    <SolidColorBrush x:Key="Diff.AddedText" Color="#A9E2B9" />
+    <SolidColorBrush x:Key="Diff.Filler" Color="#EFEFF2" />
     <SolidColorBrush x:Key="Code.Selection" Color="#4D2F6FDB" />
     <SolidColorBrush x:Key="Code.Match" Color="#66F5C04A" />
     <SolidColorBrush x:Key="Code.Comment" Color="#6B6B72" />

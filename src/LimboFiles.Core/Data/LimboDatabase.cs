@@ -5,7 +5,7 @@ namespace LimboFiles.Core.Data;
 /// <summary>SQLite metadata store. Schema changes are applied through <see cref="Migrate"/>.</summary>
 public sealed class LimboDatabase
 {
-    public const int CurrentSchemaVersion = 7;
+    public const int CurrentSchemaVersion = 8;
 
     private readonly string _connectionString;
 
@@ -95,6 +95,13 @@ public sealed class LimboDatabase
             using var tx = connection.BeginTransaction();
             Execute(connection, Schema.V7, tx);
             Execute(connection, "PRAGMA user_version = 7;", tx);
+            tx.Commit();
+        }
+        if (version < 8)
+        {
+            using var tx = connection.BeginTransaction();
+            Execute(connection, Schema.V8, tx);
+            Execute(connection, "PRAGMA user_version = 8;", tx);
             tx.Commit();
         }
     }
@@ -253,6 +260,9 @@ public sealed class LimboDatabase
             $"UPDATE items SET category = 7 WHERE kind = 0 AND extension IN ({CodeList}); " +
             $"UPDATE entries SET category = 7 WHERE is_directory = 0 AND lower(entry_path) GLOB '*.*' AND category IN (0, 3) " +
             $"AND lower(substr(entry_path, length(rtrim(entry_path, replace(entry_path, '.', ''))) + 1)) IN ({CodeList});";
+
+        /// <summary>v0.3.11+: favourite (star) items, shown in the sidebar's Favorites section.</summary>
+        public const string V8 = "ALTER TABLE items ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;";
 
         private static string CodeList =>
             string.Join(", ", LimboFiles.Core.Code.CodeFormats.CodeExtensions.Order(StringComparer.Ordinal).Select(e => $"'{e}'"));

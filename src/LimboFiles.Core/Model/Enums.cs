@@ -53,6 +53,6 @@ public enum ImportMode
     Move,
 }
 
-public enum OperationKind { Import = 0, Extract = 1, Delete = 2, Export = 3 }
+public enum OperationKind { Import = 0, Extract = 1, Delete = 2, Export = 3, Rename = 4, Replace = 5 }
 
 public enum OperationState { Running = 0, Done = 1, Failed = 2 }

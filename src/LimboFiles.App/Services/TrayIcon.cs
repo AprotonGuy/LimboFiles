@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
@@ -15,7 +15,7 @@ public sealed record TrayActions(
     Action<bool> SetStartWithWindows);
 
 /// <summary>
-/// Notification-area icon. Left-click opens the floating quick menu; right-click shows
+/// Notification-area icon. Left-click opens the floating quick menu, double-click the main window; right-click shows
 /// Quick menu · Open LIMBOFILES · Start with Windows · Exit.
 /// </summary>
 public sealed class TrayIcon : IDisposable
@@ -52,11 +52,32 @@ public sealed class TrayIcon : IDisposable
             ContextMenuStrip = menu,
             Visible = false,
         };
+        // One click: the quick menu — but only after the double-click time has passed without a second click.
+        // Double-click: the main window (your request, v0.3.9).
+        _clickTimer = new Forms.Timer { Interval = Math.Max(150, Forms.SystemInformation.DoubleClickTime) };
+        _clickTimer.Tick += (_, _) =>
+        {
+            _clickTimer.Stop();
+            actions.QuickMenu();
+        };
         _icon.MouseClick += (_, e) =>
         {
-            if (e.Button == Forms.MouseButtons.Left) actions.QuickMenu();
+            if (e.Button != Forms.MouseButtons.Left) return;
+            if (Environment.TickCount64 - _lastDoubleClick < _clickTimer.Interval) return; // the second half of a double-click
+            _clickTimer.Stop();
+            _clickTimer.Start();
+        };
+        _icon.MouseDoubleClick += (_, e) =>
+        {
+            if (e.Button != Forms.MouseButtons.Left) return;
+            _clickTimer.Stop();
+            _lastDoubleClick = Environment.TickCount64;
+            actions.Open();
         };
     }
+
+    private readonly Forms.Timer _clickTimer;
+    private long _lastDoubleClick = long.MinValue / 2;
 
     public bool Visible
     {
@@ -197,6 +218,7 @@ public sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
+        _clickTimer.Dispose();
         _icon.Visible = false;
         _icon.Dispose();
         _image.Dispose();

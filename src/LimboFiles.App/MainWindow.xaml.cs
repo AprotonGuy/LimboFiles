@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using LimboFiles.App.Services;
 using LimboFiles.App.ViewModels;
@@ -100,6 +101,17 @@ public partial class MainWindow : Window
         var typing = Keyboard.FocusedElement is TextBox;
         var mods = Keyboard.Modifiers;
 
+        // The rename box in the details panel: Enter keeps the new name, Esc cancels, every other key is typing.
+        if (Keyboard.FocusedElement is TextBox { Tag: "rename-item" or "rename-entry" } renameBox)
+        {
+            if (e.Key is Key.Enter or Key.Escape)
+            {
+                FinishRename(vm, renameBox, keep: e.Key == Key.Enter);
+                e.Handled = true;
+            }
+            return;
+        }
+
         if (vm.IsQuickMenuOpen)
         {
             HandleQuickMenuKey(vm, e, mods);
@@ -147,6 +159,11 @@ public partial class MainWindow : Window
             if (vm.TogglePinSelectedCommand.CanExecute(null)) vm.TogglePinSelectedCommand.Execute(null);
             e.Handled = true;
         }
+        else if (e.Key == Key.D && mods == ModifierKeys.Control && !typing)
+        {
+            if (vm.ToggleFavoriteSelectedCommand.CanExecute(null)) vm.ToggleFavoriteSelectedCommand.Execute(null);
+            e.Handled = true;
+        }
         else if (e.Key == Key.F && mods == ModifierKeys.Control)
         {
             SearchBox.Focus();
@@ -168,6 +185,11 @@ public partial class MainWindow : Window
             if (vm.DeleteSelectedCommand.CanExecute(null)) vm.DeleteSelectedCommand.Execute(null);
             e.Handled = true;
         }
+        else if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (vm.RenameSelectedCommand.CanExecute(null)) vm.RenameSelectedCommand.Execute(null);
+            e.Handled = true;
+        }
         else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && vm.SelectedItem is not null)
         {
             vm.ActivateSelectedCommand.Execute(null); // browse archives/folders, preview images
@@ -177,6 +199,57 @@ public partial class MainWindow : Window
         {
             vm.PreviewSelectedCommand.Execute(null);
             e.Handled = true;
+        }
+    }
+
+    // ===================== Rename box =====================
+
+    private void OnItemNameClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ViewModel is { } vm && vm.RenameSelectedCommand.CanExecute(null)) vm.RenameSelectedCommand.Execute(null);
+    }
+
+    private void OnEntryNameClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ViewModel?.Contents is { } contents && contents.CanRenameEntry()) contents.RenameEntryCommand.Execute(null);
+    }
+
+    /// <summary>When the box appears: focus it and select the name without its extension, like Explorer.</summary>
+    private void OnRenameBoxVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not TextBox box || !box.IsVisible) return;
+        var isFolder = box.Tag as string == "rename-entry"
+            ? ViewModel?.Contents?.SelectedEntry?.IsDirectory == true
+            : ViewModel?.SelectedItem?.IsFolder == true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            box.Focus();
+            Keyboard.Focus(box);
+            var dot = box.Text.LastIndexOf('.');
+            box.Select(0, !isFolder && dot > 0 ? dot : box.Text.Length);
+        }, System.Windows.Threading.DispatcherPriority.ContextIdle); // after a right-click menu has closed and handed focus back
+    }
+
+    /// <summary>Clicking somewhere else keeps the new name (like Explorer).</summary>
+    private void OnRenameBoxLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is TextBox { IsVisible: true } box && ViewModel is { } vm) FinishRename(vm, box, keep: true, refocus: false);
+    }
+
+    private void FinishRename(MainViewModel vm, TextBox box, bool keep, bool refocus = true)
+    {
+        var entry = box.Tag as string == "rename-entry";
+        if (entry && vm.Contents is { } contents)
+        {
+            if (keep) _ = contents.CommitEntryRenameAsync();
+            else contents.CancelEntryRename();
+            if (refocus) EntryList.Focus();
+        }
+        else if (!entry)
+        {
+            if (keep) _ = vm.CommitRenameAsync();
+            else vm.CancelRename();
+            if (refocus) ItemList.Focus();
         }
     }
 
@@ -218,6 +291,9 @@ public partial class MainWindow : Window
                 return true;
             case Key.Space:
                 if (contents.PreviewEntryCommand.CanExecute(null)) contents.PreviewEntryCommand.Execute(null);
+                return true;
+            case Key.F2:
+                contents.RenameEntryCommand.Execute(null); // explains in the status bar when it isn't possible (zip, stored folder)
                 return true;
             case Key.Delete when mods == ModifierKeys.None && !typing:
                 // In a linked folder (e.g. Downloads) Delete sends the selected files to the Recycle Bin (asks first);
@@ -486,10 +562,176 @@ public partial class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem { Header = "New location…", Command = vm.NewLocationCommand });
         menu.Items.Add(new MenuItem { Header = "Add existing…", Command = vm.AddExistingLocationCommand });
+        // Taking a location off the list (its folder and files stay on disk); the open one can't be removed.
+        var removable = vm.Locations.Where(l => !l.IsActive).ToList();
+        if (removable.Count > 0)
+        {
+            var remove = new MenuItem { Header = "Remove from the list" };
+            foreach (var location in removable)
+                remove.Items.Add(new MenuItem { Header = location.Name, ToolTip = location.Path, Command = vm.RemoveLocationCommand, CommandParameter = location });
+            menu.Items.Add(remove);
+        }
         menu.Items.Add(new MenuItem { Header = "Manage storage locations…", Command = vm.OpenSettingsCommand });
         menu.IsOpen = true;
     }
 
+    // ===================== Favorites groups (right-click menus) =====================
+
+    /// <summary>Right-click on a tile or row: fills its "Favorite group" submenu for the selected item(s).</summary>
+    private void OnItemMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || sender is not ContextMenu menu) return;
+        var host = menu.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Tag, "favorite-group"));
+        if (host is null) return;
+        IReadOnlyList<ItemViewModel> items = vm.SelectedItems.Count > 1 ? vm.SelectedItems : vm.SelectedItem is { } one ? [one] : [];
+        host.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (items.Count > 0) FillFavoriteGroupMenu(host, vm, items);
+    }
+
+    /// <summary>Right-click on a favourite in the sidebar (on a marked one: all marked favourites).</summary>
+    private void OnFavoriteEntryMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || sender is not ContextMenu { PlacementTarget: FrameworkElement { DataContext: ItemViewModel item } } menu) return;
+        var marked = vm.MarkedFavorites;
+        IReadOnlyList<ItemViewModel> items = item.IsFavoriteMarked && marked.Count > 1 ? marked : [item];
+        if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Tag, "favorite-group")) is { } host) FillFavoriteGroupMenu(host, vm, items);
+    }
+
+    /// <summary>"Favorite group ▸": every group (✓ on the current one), No group, New group…</summary>
+    private static void FillFavoriteGroupMenu(MenuItem host, MainViewModel vm, IReadOnlyList<ItemViewModel> items)
+    {
+        host.Items.Clear();
+        var allStarred = items.All(i => i.IsFavorite);
+        var groupsNow = items.Select(i => i.IsFavorite ? vm.FavoriteGroupOf(i) : null).Distinct().ToList();
+        string? current = groupsNow.Count == 1 && allStarred ? groupsNow[0] : null;
+        var several = items.Count > 1;
+        host.Header = (allStarred, several) switch
+        {
+            (true, false) => "Move to group",
+            (true, true) => $"Move {items.Count} to group",
+            (false, false) => "Add to Favorites group",
+            (false, true) => $"Add {items.Count} to Favorites group",
+        };
+        foreach (var name in vm.FavoriteGroupNames)
+        {
+            var target = name;
+            var entry = new MenuItem { Header = name, IsChecked = allStarred && groupsNow.Count == 1 && current == name };
+            entry.Click += (_, _) => vm.MoveToFavoriteGroup(items, target);
+            host.Items.Add(entry);
+        }
+        if (items.Any(i => i.IsFavorite))
+        {
+            var none = new MenuItem { Header = "No group", IsChecked = allStarred && groupsNow.Count == 1 && current is null };
+            none.Click += (_, _) => vm.MoveToFavoriteGroup(items.Where(i => i.IsFavorite).ToList(), null);
+            host.Items.Add(none);
+        }
+        if (host.Items.Count > 0) host.Items.Add(new Separator());
+        host.Items.Add(new MenuItem { Header = several ? $"New group with these {items.Count}…" : "New group…", Command = vm.NewFavoriteGroupCommand, CommandParameter = items });
+    }
+
+    // ===================== Favorites: Ctrl/Shift-click and drag onto a group =====================
+
+    private const string FavoritesDragFormat = "LimboFiles.Favorites";
+    private Point? _favoriteDragOrigin;
+    private ItemViewModel? _favoriteDragItem;
+    private IReadOnlyList<ItemViewModel>? _draggedFavorites;
+
+    private void OnFavoriteEntryMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _favoriteDragOrigin = null;
+        if (ViewModel is not { } vm || sender is not FrameworkElement { DataContext: ItemViewModel item }) return;
+        var modifiers = Keyboard.Modifiers;
+        if ((modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0)
+        {
+            vm.MarkFavorite(item, extend: (modifiers & ModifierKeys.Shift) != 0);
+            e.Handled = true; // marks it instead of showing it
+            return;
+        }
+        _favoriteDragOrigin = e.GetPosition(this);
+        _favoriteDragItem = item;
+    }
+
+    /// <summary>Dragging a favourite (or the marked ones, when it's one of them) inside the sidebar.</summary>
+    private void OnFavoriteEntryMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_favoriteDragOrigin is not { } origin || _favoriteDragItem is not { } item || ViewModel is not { } vm) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _favoriteDragOrigin = null;
+            return;
+        }
+        var moved = e.GetPosition(this) - origin;
+        if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        _favoriteDragOrigin = null;
+
+        var marked = vm.MarkedFavorites;
+        _draggedFavorites = item.IsFavoriteMarked && marked.Count > 0 ? marked : [item];
+        ((UIElement)sender).ReleaseMouseCapture(); // the button mustn't stay pressed or "click" after the drop
+        vm.IsDraggingFavorites = true;
+        try
+        {
+            DragDrop.DoDragDrop((DependencyObject)sender, new DataObject(FavoritesDragFormat, FavoritesDragFormat), DragDropEffects.Move);
+        }
+        finally
+        {
+            vm.IsDraggingFavorites = false;
+            _draggedFavorites = null;
+        }
+    }
+
+    /// <summary>The favourites being dragged right now, or null when it's something else (e.g. files from Explorer).</summary>
+    private IReadOnlyList<ItemViewModel>? DraggedFavorites(DragEventArgs e) =>
+        _draggedFavorites is { Count: > 0 } items && e.Data.GetDataPresent(FavoritesDragFormat) ? items : null;
+
+    private void OnFavoriteGroupDragOver(object sender, DragEventArgs e)
+    {
+        if (DraggedFavorites(e) is null) return; // files from Explorer: the window imports them as usual
+        e.Effects = DragDropEffects.Move;
+        e.Handled = true;
+        if (sender is Panel { Children.Count: > 0 } panel && panel.Children[0] is Panel header) header.Background = (Brush)FindResource("Limbo.AccentTint");
+    }
+
+    private void OnFavoriteGroupDragLeave(object sender, DragEventArgs e)
+    {
+        if (sender is Panel { Children.Count: > 0 } panel && panel.Children[0] is Panel header) header.Background = null;
+    }
+
+    private void OnFavoriteGroupDrop(object sender, DragEventArgs e)
+    {
+        OnFavoriteGroupDragLeave(sender, e);
+        if (DraggedFavorites(e) is not { } items || ViewModel is not { } vm || sender is not FrameworkElement { Tag: string group }) return;
+        e.Effects = DragDropEffects.Move;
+        e.Handled = true;
+        // After the drag has finished: moving rebuilds the sidebar list this drop came from.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () => vm.MoveToFavoriteGroup(items, group));
+    }
+
+    /// <summary>The two spots shown while dragging: "new group" and "take out of the group".</summary>
+    private void OnFavoriteZoneDragOver(object sender, DragEventArgs e)
+    {
+        if (DraggedFavorites(e) is null) return;
+        e.Effects = DragDropEffects.Move;
+        e.Handled = true;
+        if (sender is Border zone) zone.Background = (Brush)FindResource("Limbo.AccentTint");
+    }
+
+    private void OnFavoriteZoneDragLeave(object sender, DragEventArgs e)
+    {
+        if (sender is Border zone) zone.Background = Brushes.Transparent;
+    }
+
+    private void OnFavoriteZoneDrop(object sender, DragEventArgs e)
+    {
+        OnFavoriteZoneDragLeave(sender, e);
+        if (DraggedFavorites(e) is not { } items || ViewModel is not { } vm || sender is not FrameworkElement { Tag: string zone }) return;
+        e.Effects = DragDropEffects.Move;
+        e.Handled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (zone == "new-group") vm.NewFavoriteGroupCommand.Execute(items);
+            else vm.MoveToFavoriteGroup(items, null);
+        });
+    }
     // ===================== "+" in the sidebar: everything that brings files in =====================
 
     private void OnAddMenuClick(object sender, RoutedEventArgs e)

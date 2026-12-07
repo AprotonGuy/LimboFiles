@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -12,10 +12,10 @@
     <AssemblyName>LIMBOFILES</AssemblyName>
     <RootNamespace>LimboFiles.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- App logo (ghost file, v0.3.2). Source art: Assets\LIMBOFILES-logo.png (512 px). To change it, replace Assets\LIMBOFILES.ico (exe, windows, taskbar, tray) — no code changes needed. -->
+    <!-- App logo (ghost file, v0.3.2). Source art: Assets\LIMBOFILES-logo.png (512 px). To change it, replace Assets\LIMBOFILES.ico (exe, windows, taskbar, tray) â€” no code changes needed. -->
     <ApplicationIcon>Assets\LIMBOFILES.ico</ApplicationIcon>
-    <Version>0.3.6</Version>
-    <!-- English UI only: skip the translated framework resource folders (cs, de, …) in the output. -->
+    <Version>0.3.20</Version>
+    <!-- English UI only: skip the translated framework resource folders (cs, de, â€¦) in the output. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- WPF0001: Fluent ThemeMode is marked experimental. MVVMTK0045: field-based [ObservableProperty] is fine here (no AOT). -->
     <NoWarn>$(NoWarn);WPF0001;MVVMTK0045</NoWarn>

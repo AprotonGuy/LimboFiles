@@ -9,7 +9,7 @@ public sealed class ItemRepository(LimboDatabase db)
     private const string Columns =
         "id, original_name, extension, category, size_bytes, sha256, imported_at_utc, state, " +
         "is_archive, extract_state, extracted_bytes, thumb_state, last_saved_to, last_saved_at_utc, " +
-        "kind, pinned, source_path, index_state, index_error";
+        "kind, pinned, source_path, index_state, index_error, favorite";
 
     private const string EntryColumns =
         "entry_path, is_directory, size_bytes, modified_utc, sha256, source_key, compressed_bytes, rejected_reason, extracted_rel_path";
@@ -22,7 +22,7 @@ public sealed class ItemRepository(LimboDatabase db)
             INSERT INTO items ({Columns})
             VALUES ($id, $name, $ext, $cat, $size, $sha, $imported, $state,
                     $archive, $extract, $extracted, $thumb, $savedTo, $savedAt,
-                    $kind, $pinned, $source, $indexState, $indexError)
+                    $kind, $pinned, $source, $indexState, $indexError, $favorite)
             """;
         Add(command, "$id", item.Id);
         Add(command, "$name", item.OriginalName);
@@ -43,6 +43,7 @@ public sealed class ItemRepository(LimboDatabase db)
         Add(command, "$source", item.SourcePath);
         Add(command, "$indexState", (int)item.IndexState);
         Add(command, "$indexError", item.IndexError);
+        Add(command, "$favorite", item.IsFavorite ? 1 : 0);
         command.ExecuteNonQuery();
     }
 
@@ -58,11 +59,26 @@ public sealed class ItemRepository(LimboDatabase db)
         command.ExecuteNonQuery();
     }
 
+    /// <summary>New name (and the extension/category that follow from it) after the stored file was renamed.</summary>
+    public void Rename(string id, string name, string extension, FileCategory category)
+    {
+        using var connection = db.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE items SET original_name = $name, extension = $ext, category = $cat WHERE id = $id";
+        Add(command, "$name", name);
+        Add(command, "$ext", extension);
+        Add(command, "$cat", (int)category);
+        Add(command, "$id", id);
+        command.ExecuteNonQuery();
+    }
+
     public void SetState(string id, ItemState state) => SetInt(id, "state", (int)state);
 
     public void SetThumbState(string id, ThumbState state) => SetInt(id, "thumb_state", (int)state);
 
     public void SetPinned(string id, bool pinned) => SetInt(id, "pinned", pinned ? 1 : 0);
+
+    public void SetFavorite(string id, bool favorite) => SetInt(id, "favorite", favorite ? 1 : 0);
 
     public void SetIndexState(string id, IndexState state, string? error)
     {
@@ -309,5 +325,6 @@ public sealed class ItemRepository(LimboDatabase db)
         IsPinned: r.GetInt32(15) != 0,
         SourcePath: NullableString(r, 16),
         IndexState: (IndexState)r.GetInt32(17),
-        IndexError: NullableString(r, 18));
+        IndexError: NullableString(r, 18),
+        IsFavorite: r.GetInt32(19) != 0);
 }

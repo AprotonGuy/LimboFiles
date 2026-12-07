@@ -11,9 +11,12 @@ namespace LimboFiles.App.Services;
 /// <summary>
 /// Thumbnails live in LIMBOFILES\Thumbs\{id}.jpg — a cache that can always be regenerated from the
 /// stored original. Generation happens on background threads, at most two at a time.
+/// 3D models get their pictures from <see cref="ModelThumbnails"/> (rendered or read from the .blend).
 /// </summary>
-public sealed class ThumbnailCache(LimboVault vault, ILimboLog log)
+public sealed class ThumbnailCache(LimboVault vault, ILimboLog log, ModelThumbnails? models = null)
 {
+    public ModelThumbnails? Models => models;
+
     /// <summary>Longest side of a cached thumbnail, in pixels (sharp on tiles at 200% display scaling).</summary>
     public const int ThumbnailSide = 360;
 
@@ -22,7 +25,22 @@ public sealed class ThumbnailCache(LimboVault vault, ILimboLog log)
 
     private readonly SemaphoreSlim _gate = new(2);
 
-    public bool IsCandidate(VaultItem item) =>
+    public bool IsCandidate(VaultItem item) => IsModelCandidate(item) || IsImageCandidate(item);
+
+    /// <summary>3D files: FBX, GLB/GLTF, OBJ, STL are rendered; .blend files show the preview saved in them.</summary>
+    public bool IsModelCandidate(VaultItem item) =>
+        models is not null && item.State == ItemState.Ready && item.Kind is ItemKind.File or ItemKind.LinkedFile
+        && ModelThumbnails.IsCandidate(item.Extension, item.SizeBytes);
+
+    /// <summary>The request for a stored 3D file (or one shown from a folder such as Downloads).</summary>
+    public ModelThumbnailRequest ModelRequest(VaultItem item)
+    {
+        string FilePath() => item.Kind == ItemKind.LinkedFile ? item.SourcePath! : vault.Paths.OriginalFile(item.Id, item.OriginalName);
+        return new ModelThumbnailRequest(LimboFiles.Core.Models3D.ModelThumbnailKeys.ForItem(item.Id), item.OriginalName, item.Extension, item.SizeBytes,
+            () => new LimboFiles.Core.Models3D.SingleFileModelSource(FilePath()), FilePath, () => null);
+    }
+
+    private bool IsImageCandidate(VaultItem item) =>
         item.State == ItemState.Ready && item.Kind is ItemKind.File or ItemKind.LinkedFile && item.ThumbState != ThumbState.Failed
         && ViewerFormats.KindOf(item.Extension) switch
         {
@@ -36,7 +54,8 @@ public sealed class ThumbnailCache(LimboVault vault, ILimboLog log)
 
     public async Task<BitmapSource?> GetAsync(VaultItem item, CancellationToken ct = default)
     {
-        if (!IsCandidate(item)) return null;
+        if (IsModelCandidate(item)) return await models!.GetAsync(ModelRequest(item));
+        if (!IsImageCandidate(item)) return null;
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -50,6 +69,7 @@ public sealed class ThumbnailCache(LimboVault vault, ILimboLog log)
 
     public BitmapSource? GetOrCreate(VaultItem item)
     {
+        if (!IsImageCandidate(item)) return null;
         var paths = vault.Paths;
         var thumbPath = paths.ThumbFile(item.Id);
 

@@ -30,6 +30,30 @@ public class ModelSourceTests
     }
 
     [Fact]
+    public void Pair_source_keeps_each_side_to_its_own_files()
+    {
+        using var env = new TestEnv();
+        var left = Path.Combine(env.SourceDir, "left");
+        var right = Path.Combine(env.SourceDir, "right");
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        File.WriteAllText(Path.Combine(left, "robot.obj"), "v 1 1 1");
+        File.WriteAllText(Path.Combine(right, "robot.obj"), "v 2 2 2");
+        File.WriteAllText(Path.Combine(right, "secret.txt"), "nope");
+        var pair = new PairModelSource(new SingleFileModelSource(Path.Combine(left, "robot.obj")),
+            new SingleFileModelSource(Path.Combine(right, "robot.obj")));
+
+        Assert.Equal("a/robot.obj", pair.LeftPath);
+        Assert.Equal("b/robot.obj", pair.RightPath);
+        Assert.Equal("v 1 1 1", Read(pair.Open("a/robot.obj")));
+        Assert.Equal("v 2 2 2", Read(pair.Open("b/robot.obj")));
+        Assert.Null(pair.Open("robot.obj"));
+        Assert.Null(pair.Open("b/secret.txt"));
+        Assert.Null(pair.Open("a/../b/robot.obj"));
+        Assert.Null(pair.Open("c/robot.obj"));
+    }
+
+    [Fact]
     public void Folder_source_resolves_relative_and_by_name_but_never_escapes()
     {
         using var env = new TestEnv();
@@ -107,6 +131,9 @@ public class ModelSourceTests
     [InlineData("obj", true)]
     [InlineData("stl", true)]
     [InlineData("fbx", true)]
+    [InlineData("dae", true)]
+    [InlineData("PLY", true)]
+    [InlineData("3ds", false)]
     [InlineData("blend", false)]
     [InlineData("png", false)]
     public void Viewable_3d_formats(string extension, bool viewable) =>

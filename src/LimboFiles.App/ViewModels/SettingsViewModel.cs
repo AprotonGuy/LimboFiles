@@ -29,6 +29,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _autoCleanupAsk = s.AutoCleanupAsk;
         _dropMoves = s.DefaultDropMode == ImportMode.Move;
         _keepRunningInTray = s.KeepRunningInTray;
+        _blendPreviewsWithBlender = s.BlendPreviewsWithBlender;
         try
         {
             _startWithWindows = LimboFiles.App.Services.StartWithWindows.IsEnabled();
@@ -223,6 +224,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     // ===================== Background =====================
+
+    [ObservableProperty] private bool _blendPreviewsWithBlender;
+
+    partial void OnBlendPreviewsWithBlenderChanged(bool value) => Main.UpdateSettings(s => s with { BlendPreviewsWithBlender = value });
+
+    /// <summary>"Blender 5.2 was found" / "Blender isn't installed", under the switch.</summary>
+    public string BlenderStatus => LimboFiles.App.Services.BlenderImport.FindNewest() is { } blender
+        ? $"{blender.Name} was found on this PC."
+        : "Blender isn't installed on this PC — .blend files show the preview saved in them, if there is one.";
 
     [ObservableProperty] private bool _keepRunningInTray;
     [ObservableProperty] private bool _startWithWindows;

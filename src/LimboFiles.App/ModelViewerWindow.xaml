@@ -7,7 +7,7 @@
         Background="{StaticResource Limbo.Bg}" Foreground="{StaticResource Limbo.Text}"
         FontFamily="{StaticResource Limbo.Font}" FontSize="13">
     <Grid>
-        <wv2:WebView2 x:Name="Web" DefaultBackgroundColor="#070109" AutomationProperties.Name="3D viewer" />
+        <wv2:WebView2 x:Name="Web" DefaultBackgroundColor="#1E1E1F" AutomationProperties.Name="3D viewer" />
         <Border x:Name="MessagePanel" Visibility="Collapsed" MaxWidth="520" Padding="28" CornerRadius="14"
                 HorizontalAlignment="Center" VerticalAlignment="Center" BorderThickness="1"
                 Background="{StaticResource Limbo.Card}" BorderBrush="{StaticResource Limbo.Border}">

@@ -19,13 +19,20 @@
           <div class="hint" id="loadingHint"></div>
         </div>
       </div>
-      <div id="keys">Left drag rotate · right drag pan · wheel zoom · R reset · F fit · W wireframe · G grid · B background · L light · I info</div>
+      <div id="keys">Left drag rotate · right drag pan · wheel zoom · R reset · F fit · W wireframe · G grid · B background · L light · I info · C compare · T use as thumbnail</div>
+      <div id="toast"></div>
     </div>
 
     <aside id="info">
       <div class="label">MODEL</div>
       <div id="name"></div>
       <dl id="details"></dl>
+      <div id="thumbSection" class="hidden">
+        <div class="label">THUMBNAIL</div>
+        <div id="thumbState"></div>
+        <button class="primary" data-action="useView" title="The library tile shows the model from this angle (T)">Use this view as thumbnail</button>
+        <button id="autoThumbButton" data-action="autoThumb" title="Let LIMBOFILES make the picture again">Back to automatic</button>
+      </div>
       <div class="note">Read-only preview. LIMBOFILES never changes the model, its materials or its textures.</div>
     </aside>
 
@@ -44,6 +51,7 @@
         <button id="bgButton" data-action="background" title="Background (B)">Background</button>
         <button id="lightButton" data-action="light" title="Lighting preset (L)">Light</button>
         <button data-action="info" title="Show / hide model info (I)">Info</button>
+        <button data-action="compare" title="Put this model next to another one, one shared camera (C)">Compare with…</button>
         <button data-action="open" title="Open with the default Windows app">Open</button>
         <button data-action="fullscreen" title="Fullscreen (F11)">Fullscreen</button>
       </div>

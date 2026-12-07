@@ -1,68 +1,187 @@
 <Window x:Class="LimboFiles.App.CompareWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="clr-namespace:LimboFiles.App"
+        xmlns:code="clr-namespace:LimboFiles.Core.Code;assembly=LimboFiles.Core"
         Width="1280" Height="780" MinWidth="700" MinHeight="420" WindowStartupLocation="CenterOwner"
         Background="{StaticResource Limbo.Bg}" Foreground="{StaticResource Limbo.Text}"
-        FontFamily="{StaticResource Limbo.Font}" FontSize="13" Title="Compare images"
+        FontFamily="{StaticResource Limbo.Font}" FontSize="13" Title="Compare"
         PreviewKeyDown="OnKeyDown">
+    <Window.Resources>
+        <FontFamily x:Key="DiffFont">Cascadia Mono, Cascadia Code, Consolas, Courier New</FontFamily>
+
+        <!-- One row of the text comparison: line number + text on each side, coloured by what changed -->
+        <DataTemplate x:Key="DiffRowTemplate" DataType="{x:Type app:DiffRowView}">
+            <Grid TextElement.FontFamily="{StaticResource DiffFont}" TextElement.FontSize="12.5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="2" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="LeftCell" Padding="0,1">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Left" Width="52" Padding="0,0,10,0" TextAlignment="Right" Text="{Binding LeftNumber, Mode=OneWay}"
+                                   Foreground="{StaticResource Code.LineNumber}" />
+                        <TextBlock TextWrapping="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Limbo.Text}">
+                            <Run Text="{Binding LeftPre, Mode=OneWay}" /><Run x:Name="LeftMid" Text="{Binding LeftMid, Mode=OneWay}" /><Run Text="{Binding LeftPost, Mode=OneWay}" />
+                        </TextBlock>
+                    </DockPanel>
+                </Border>
+                <Border Grid.Column="1" Background="{StaticResource Limbo.Border}" />
+                <Border x:Name="RightCell" Grid.Column="2" Padding="0,1">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Left" Width="52" Padding="0,0,10,0" TextAlignment="Right" Text="{Binding RightNumber, Mode=OneWay}"
+                                   Foreground="{StaticResource Code.LineNumber}" />
+                        <TextBlock TextWrapping="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Limbo.Text}">
+                            <Run Text="{Binding RightPre, Mode=OneWay}" /><Run x:Name="RightMid" Text="{Binding RightMid, Mode=OneWay}" /><Run Text="{Binding RightPost, Mode=OneWay}" />
+                        </TextBlock>
+                    </DockPanel>
+                </Border>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static code:DiffKind.Changed}">
+                    <Setter TargetName="LeftCell" Property="Background" Value="{StaticResource Diff.RemovedBg}" />
+                    <Setter TargetName="RightCell" Property="Background" Value="{StaticResource Diff.AddedBg}" />
+                    <Setter TargetName="LeftMid" Property="Background" Value="{StaticResource Diff.RemovedText}" />
+                    <Setter TargetName="RightMid" Property="Background" Value="{StaticResource Diff.AddedText}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static code:DiffKind.Removed}">
+                    <Setter TargetName="LeftCell" Property="Background" Value="{StaticResource Diff.RemovedBg}" />
+                    <Setter TargetName="RightCell" Property="Background" Value="{StaticResource Diff.Filler}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="{x:Static code:DiffKind.Added}">
+                    <Setter TargetName="LeftCell" Property="Background" Value="{StaticResource Diff.Filler}" />
+                    <Setter TargetName="RightCell" Property="Background" Value="{StaticResource Diff.AddedBg}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <Style x:Key="DiffRowContainer" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
     <DockPanel>
         <!-- Toolbar -->
         <Border DockPanel.Dock="Top" Background="{StaticResource Limbo.Sidebar}" BorderBrush="{StaticResource Limbo.Border}" BorderThickness="0,0,0,1" Padding="14,10">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <ToggleButton x:Name="MatchToggle" IsChecked="True" Click="OnMatchSize" Margin="0,0,10,0" Padding="12,7"
-                                  Content="Match size" ToolTip="Show both images at the same size even when their resolutions differ (M). Off = same pixel scale."
-                                  AutomationProperties.Name="Match size" />
-                    <Button Style="{StaticResource Limbo.Button}" Click="OnFit" Margin="0,0,6,0" Content="Fit" ToolTip="Fit both (0)" AutomationProperties.Name="Fit" />
-                    <Button Style="{StaticResource Limbo.Button}" Click="OnActual" Margin="0,0,6,0" Content="1:1" ToolTip="Actual size (1)" AutomationProperties.Name="Actual size" />
+                    <StackPanel x:Name="PictureTools" Orientation="Horizontal">
+                        <ToggleButton x:Name="MatchToggle" IsChecked="True" Click="OnMatchSize" Margin="0,0,10,0" Padding="12,7"
+                                      Content="Match size" ToolTip="Show both images at the same size even when their resolutions differ (M). Off = same pixel scale."
+                                      AutomationProperties.Name="Match size" />
+                        <Button Style="{StaticResource Limbo.Button}" Click="OnFit" Margin="0,0,6,0" Content="Fit" ToolTip="Fit both (0)" AutomationProperties.Name="Fit" />
+                        <Button Style="{StaticResource Limbo.Button}" Click="OnActual" Margin="0,0,6,0" Content="1:1" ToolTip="Actual size (1)" AutomationProperties.Name="Actual size" />
+                    </StackPanel>
+                    <ToggleButton x:Name="WrapToggle" IsChecked="True" Click="OnWrap" Margin="0,0,10,0" Padding="12,7" Visibility="Collapsed"
+                                  Content="Wrap lines" ToolTip="Wrap long lines (W). Off = long lines are cut off with …" AutomationProperties.Name="Wrap lines" />
                     <Button Style="{StaticResource Limbo.Button}" Click="OnSwap" Margin="0,0,6,0" ToolTip="Swap left and right (S)" AutomationProperties.Name="Swap">
                         <TextBlock Text="&#xE8AB;" Style="{StaticResource Limbo.Icon}" />
                     </Button>
-                    <Button Style="{StaticResource Limbo.Button}" Click="OnBackground" Content="Background" ToolTip="Change background (B)" AutomationProperties.Name="Background" />
+                    <Button x:Name="BackgroundButton" Style="{StaticResource Limbo.Button}" Click="OnBackground" Content="Background" ToolTip="Change background (B)" AutomationProperties.Name="Background" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Compare" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock Text="Compare" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <!-- PDFs: both sides turn their pages together -->
+                    <StackPanel x:Name="PageBar" Orientation="Horizontal" Margin="16,0,0,0" Visibility="Collapsed">
+                        <Button x:Name="PrevPageButton" Style="{StaticResource Limbo.Button}" Click="OnPrevPage" Padding="8,5" ToolTip="Previous page on both sides (Page Up / ←)"
+                                AutomationProperties.Name="Previous page">
+                            <TextBlock Text="&#xE76B;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                        </Button>
+                        <TextBlock x:Name="PageText" Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold" AutomationProperties.Name="Page" />
+                        <Button x:Name="NextPageButton" Style="{StaticResource Limbo.Button}" Click="OnNextPage" Padding="8,5" ToolTip="Next page on both sides (Page Down / →)"
+                                AutomationProperties.Name="Next page">
+                            <TextBlock Text="&#xE76C;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                        </Button>
+                    </StackPanel>
+                    <!-- Text: jump from difference to difference -->
+                    <StackPanel x:Name="DiffBar" Orientation="Horizontal" Margin="16,0,0,0" Visibility="Collapsed">
+                        <Button x:Name="PrevDiffButton" Style="{StaticResource Limbo.Button}" Click="OnPrevDiff" Padding="8,5" ToolTip="Previous difference (Shift+F8 / P)"
+                                AutomationProperties.Name="Previous difference">
+                            <TextBlock Text="&#xE70E;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                        </Button>
+                        <TextBlock x:Name="DiffText" Margin="10,0" VerticalAlignment="Center" FontWeight="SemiBold" AutomationProperties.Name="Differences" />
+                        <Button x:Name="NextDiffButton" Style="{StaticResource Limbo.Button}" Click="OnNextDiff" Padding="8,5" ToolTip="Next difference (F8 / N)"
+                                AutomationProperties.Name="Next difference">
+                            <TextBlock Text="&#xE70D;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                        </Button>
+                        <TextBlock Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextFaint}"
+                                   Text="Red = left only / changed · green = right only / new" />
+                    </StackPanel>
                     <TextBlock x:Name="ZoomText" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextDim}" AutomationProperties.Name="Zoom" />
-                    <TextBlock Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextFaint}"
-                               Text="Zoom and pan move both images together · wheel to zoom · drag to pan" />
+                    <TextBlock x:Name="PictureHint" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Limbo.TextFaint}"
+                               Text="Zoom and pan move both sides together · wheel to zoom · drag to pan" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <Grid>
+        <!-- Names and details of both sides -->
+        <Grid DockPanel.Dock="Top">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition />
                 <ColumnDefinition Width="2" />
                 <ColumnDefinition />
             </Grid.ColumnDefinitions>
+            <StackPanel Margin="14,8,14,6">
+                <TextBlock x:Name="LeftName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Left name" />
+                <TextBlock x:Name="LeftInfo" FontSize="12" Foreground="{StaticResource Limbo.TextDim}" AutomationProperties.Name="Left details" />
+            </StackPanel>
+            <Border Grid.Column="1" Background="{StaticResource Limbo.Border}" />
+            <StackPanel Grid.Column="2" Margin="14,8,14,6">
+                <TextBlock x:Name="RightName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Right name" />
+                <TextBlock x:Name="RightInfo" FontSize="12" Foreground="{StaticResource Limbo.TextDim}" AutomationProperties.Name="Right details" />
+            </StackPanel>
+        </Grid>
 
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Margin="14,8,14,6">
-                    <TextBlock x:Name="LeftName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Left image name" />
-                    <TextBlock x:Name="LeftInfo" FontSize="12" Foreground="{StaticResource Limbo.TextDim}" />
-                </StackPanel>
+        <Grid>
+            <!-- Pictures and PDF pages -->
+            <Grid x:Name="PicturePanes">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="2" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
                 <Border x:Name="LeftPane" ClipToBounds="True" Background="Transparent" Cursor="SizeAll"
                         MouseWheel="OnWheel" MouseLeftButtonDown="OnPanStart" MouseMove="OnPanMove" MouseLeftButtonUp="OnPanEnd" SizeChanged="OnPaneSize">
-                    <Canvas>
-                        <Image x:Name="LeftImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
-                    </Canvas>
+                    <Grid>
+                        <Canvas>
+                            <Image x:Name="LeftImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Canvas>
+                        <TextBlock x:Name="LeftProblem" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" TextAlignment="Center"
+                                   Foreground="{StaticResource Limbo.TextDim}" IsHitTestVisible="False" AutomationProperties.Name="Left problem" />
+                    </Grid>
                 </Border>
-            </DockPanel>
-
-            <Border Grid.Column="1" Background="{StaticResource Limbo.Border}" />
-
-            <DockPanel Grid.Column="2">
-                <StackPanel DockPanel.Dock="Top" Margin="14,8,14,6">
-                    <TextBlock x:Name="RightName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Right image name" />
-                    <TextBlock x:Name="RightInfo" FontSize="12" Foreground="{StaticResource Limbo.TextDim}" />
-                </StackPanel>
-                <Border x:Name="RightPane" ClipToBounds="True" Background="Transparent" Cursor="SizeAll"
+                <Border Grid.Column="1" Background="{StaticResource Limbo.Border}" />
+                <Border x:Name="RightPane" Grid.Column="2" ClipToBounds="True" Background="Transparent" Cursor="SizeAll"
                         MouseWheel="OnWheel" MouseLeftButtonDown="OnPanStart" MouseMove="OnPanMove" MouseLeftButtonUp="OnPanEnd" SizeChanged="OnPaneSize">
-                    <Canvas>
-                        <Image x:Name="RightImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
-                    </Canvas>
+                    <Grid>
+                        <Canvas>
+                            <Image x:Name="RightImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Canvas>
+                        <TextBlock x:Name="RightProblem" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" TextAlignment="Center"
+                                   Foreground="{StaticResource Limbo.TextDim}" IsHitTestVisible="False" AutomationProperties.Name="Right problem" />
+                    </Grid>
                 </Border>
-            </DockPanel>
+            </Grid>
+
+            <!-- Text and code: one list of rows, so both sides always scroll together -->
+            <Grid x:Name="TextPanes" Visibility="Collapsed" Background="{StaticResource Code.Bg}">
+                <ListBox x:Name="DiffList" Background="Transparent" BorderThickness="0" Tag="{x:Static TextWrapping.Wrap}"
+                         ItemTemplate="{StaticResource DiffRowTemplate}" ItemContainerStyle="{StaticResource DiffRowContainer}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                         AutomationProperties.Name="Text differences" />
+                <TextBlock x:Name="TextProblem" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="520" TextAlignment="Center"
+                           Foreground="{StaticResource Limbo.TextDim}" IsHitTestVisible="False" AutomationProperties.Name="Text problem" />
+            </Grid>
         </Grid>
     </DockPanel>
 </Window>

@@ -40,6 +40,7 @@ public sealed class DeleteService
         {
             SafeDelete.DeleteDirectoryTree(_paths.ItemDir(id), _paths.VaultDir);
             SafeDelete.DeleteFile(_paths.ThumbFile(id), _paths.ThumbsDir);
+            Models3D.ModelThumbnailKeys.DeleteAllFor(_paths, id);
             _items.Delete(id); // archive_entries rows go with it (ON DELETE CASCADE)
             _journal.Complete(operation);
             _log.Info($"Deleted item {id} ('{item.OriginalName}').");

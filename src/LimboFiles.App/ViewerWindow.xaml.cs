@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using LimboFiles.App.Services;
+using LimboFiles.Core.Images;
 using LimboFiles.Core.Settings;
 using LimboFiles.Core.Util;
 using WpfAnimatedGif;
@@ -13,9 +14,13 @@ namespace LimboFiles.App;
 
 /// <summary>One file the viewer can show. A real file path is preferred; otherwise the bytes are read (e.g. from an archive).</summary>
 /// <param name="OpenInApp">Opens a working copy in the default app (also for files inside archives); null = only real files can be opened.</param>
-public sealed record ViewerSource(string Name, string Caption, string Extension, Func<string?> FilePath, Func<byte[]?> ReadBytes, Action? OpenInApp = null);
+/// <param name="Photo">Where the file lives, for photo editing (null = no Edit button).</param>
+public sealed record ViewerSource(string Name, string Caption, string Extension, Func<string?> FilePath, Func<byte[]?> ReadBytes, Action? OpenInApp = null,
+    PhotoOrigin? Photo = null);
 
-public sealed record ViewerOptions(ViewerBackground Background, Action<ViewerBackground> SaveBackground, Action<string, string> OpenExternally);
+/// <param name="SavePhoto">Stores an edited photo (a copy, or in place of the original); null = editing is off.</param>
+public sealed record ViewerOptions(ViewerBackground Background, Action<ViewerBackground> SaveBackground, Action<string, string> OpenExternally,
+    Func<PhotoSaveRequest, Task<PhotoSaveResult>>? SavePhoto = null);
 
 /// <summary>
 /// Built-in viewer for images (incl. animated GIF), SVG, PDF/AI and code/text files. Read-only: nothing is ever written back.
@@ -90,6 +95,10 @@ public partial class ViewerWindow : Window
         }, Dispatcher);
         _copiedReset.Stop();
         Loaded += async (_, _) => await ShowAsync(_index);
+        Closing += (_, e) =>
+        {
+            if (_saving || (_editing && !_edit.IsEmpty && !ConfirmDiscard())) e.Cancel = true;
+        };
         Closed += (_, _) => ResetContent();
     }
 
@@ -99,7 +108,13 @@ public partial class ViewerWindow : Window
 
     private async Task ShowAsync(int index)
     {
-        if (_sources.Count == 0) return;
+        if (_sources.Count == 0 || _saving) return;
+        if (_editing)
+        {
+            if (!_edit.IsEmpty && !ConfirmDiscard()) return;
+            EndEdit(restore: false);
+        }
+        EditButton.Visibility = Visibility.Collapsed;
         _index = (index % _sources.Count + _sources.Count) % _sources.Count;
         var version = ++_version;
         var source = _sources[_index];
@@ -158,6 +173,7 @@ public partial class ViewerWindow : Window
         if (version != _version) return;
         StatusText.Visibility = Visibility.Collapsed;
         Fit();
+        EditButton.Visibility = CanEdit ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task LoadRasterAsync(ViewerSource source, int version)
@@ -449,6 +465,7 @@ public partial class ViewerWindow : Window
         ContentImage.Height = _natural.Height;
         _scale.ScaleX = _scale.ScaleY = _zoom;
         ZoomText.Text = ContentImage.Source is null ? "" : $"{_zoom * 100:0}%";
+        UpdateCropOverlay();
         _ = UpgradeRasterIfNeededAsync();
         if (_kind == ViewerKind.Pdf)
         {
@@ -462,7 +479,7 @@ public partial class ViewerWindow : Window
     /// <summary>When zoomed in past the decoded resolution, decode the photo again at (up to) full resolution.</summary>
     private async Task UpgradeRasterIfNeededAsync()
     {
-        if (_kind != ViewerKind.Raster || _rasterInfo is not { } info || _upgrading) return;
+        if (_kind != ViewerKind.Raster || _rasterInfo is not { } info || _upgrading || _editing) return;
         var shownLongSide = Math.Max(_natural.Width, _natural.Height) * _zoom * DpiScale;
         var fullLongSide = Math.Max(info.Width, info.Height);
         if (shownLongSide <= _decodedLongSide * 1.1 || _decodedLongSide >= fullLongSide) return;
@@ -476,7 +493,11 @@ public partial class ViewerWindow : Window
         var image = await Task.Run(() => path is not null
             ? ImageService.Load(path, target)
             : source.ReadBytes() is { } data ? ImageService.Load(data, target) : null);
-        if (version != _version || image is null) return;
+        if (version != _version || image is null || _editing)
+        {
+            _upgrading = false;
+            return;
+        }
         _decodedLongSide = Math.Max(image.PixelWidth, image.PixelHeight);
         ContentImage.Source = image;
         _upgrading = false;
@@ -512,6 +533,14 @@ public partial class ViewerWindow : Window
             else Fit();
             return;
         }
+        if (_editing && HitCrop(e.GetPosition(Viewport)) is var handle and not CropHandle.None)
+        {
+            _cropDrag = handle;
+            _cropStart = _edit.Crop;
+            _cropDragStart = e.GetPosition(Viewport);
+            Viewport.CaptureMouse();
+            return;
+        }
         _dragStart = e.GetPosition(Viewport);
         _dragOrigin = new Point(_translate.X, _translate.Y);
         Viewport.CaptureMouse();
@@ -519,15 +548,23 @@ public partial class ViewerWindow : Window
 
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
+        if (_editing && _cropDrag != CropHandle.None && e.LeftButton == MouseButtonState.Pressed)
+        {
+            DragCrop(e.GetPosition(Viewport));
+            return;
+        }
+        if (_editing && _dragStart is null) Viewport.Cursor = CursorFor(HitCrop(e.GetPosition(Viewport)));
         if (_dragStart is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
         var now = e.GetPosition(Viewport);
         _translate.X = _dragOrigin.X + (now.X - start.X);
         _translate.Y = _dragOrigin.Y + (now.Y - start.Y);
         _fitMode = false;
+        UpdateCropOverlay();
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
     {
+        _cropDrag = CropHandle.None;
         _dragStart = null;
         Viewport.ReleaseMouseCapture();
     }
@@ -567,7 +604,14 @@ public partial class ViewerWindow : Window
 
     private async void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (_editing && await HandleEditKeyAsync(e)) return;
         if (_kind == ViewerKind.Code && await HandleCodeKeyAsync(e)) return;
+        if (e.Key == Key.E && CanEdit && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            StartEdit();
+            return;
+        }
         e.Handled = true;
         switch (e.Key)
         {
@@ -666,5 +710,373 @@ public partial class ViewerWindow : Window
         };
         brush.Freeze();
         return brush;
+    }
+
+    // ===================== Photo editing =====================
+    // Rotate / flip / crop are kept as numbers (PhotoEdit) and shown on the screen-size picture; only saving
+    // decodes the photo at full size and writes a file. The original is never changed unless "Replace original" is chosen.
+
+    private bool _editing;
+    private bool _saving;
+    private PhotoEdit _edit = PhotoEdit.None;
+    private BitmapSource? _editBase;
+    private CropRatio _ratio = CropRatio.Free;
+    private CropHandle _cropDrag;
+    private NormRect _cropStart;
+    private Point _cropDragStart;
+
+    private bool CanEdit =>
+        _kind == ViewerKind.Raster && _rasterInfo is not null && _options.SavePhoto is not null
+        && _sources.Count > 0 && _sources[_index].Photo is not null && ContentImage.Source is BitmapSource;
+
+    private void OnStartEdit(object sender, RoutedEventArgs e) => StartEdit();
+
+    private void StartEdit()
+    {
+        if (_editing || !CanEdit || ContentImage.Source is not BitmapSource shown) return;
+        var source = _sources[_index];
+        var origin = source.Photo!;
+        _editing = true;
+        _editBase = shown;
+        _edit = PhotoEdit.None;
+        _ratio = CropRatio.Free;
+        RatioFree.IsChecked = true;
+
+        var writable = PhotoSaveRules.CanReplace(source.Extension);
+        var canReplace = origin.CanReplace && writable;
+        ReplaceButton.IsEnabled = canReplace;
+        ReplaceButton.ToolTip = canReplace
+            ? origin.DiskPath is not null
+                ? "Overwrite the file on your PC with the edited photo (asks first; the current version goes to the Recycle Bin)"
+                : "Overwrite the copy stored in LIMBOFILES with the edited photo (asks first)"
+            : !origin.CanReplace
+                ? "A photo inside a zip or a stored folder can't be replaced — save a copy instead"
+                : $"Windows can't write .{source.Extension} files — save a copy (as PNG) instead";
+        System.Windows.Controls.ToolTipService.SetShowOnDisabled(ReplaceButton, true);
+        var where = origin.DiskPath is not null ? "as a new file next to the original" : "as a new item in LIMBOFILES";
+        SaveCopyButton.ToolTip = $"Save the edited photo {where}{(writable ? "" : " (as PNG)")}. The original stays as it is. (Enter)";
+
+        EditButton.Visibility = Visibility.Collapsed;
+        EditBar.Visibility = Visibility.Visible;
+        CropLayer.Visibility = Visibility.Visible;
+        RefreshEditView(refit: true);
+    }
+
+    /// <summary>Leaves edit mode; <paramref name="restore"/> puts the unedited picture back on screen.</summary>
+    private void EndEdit(bool restore = true)
+    {
+        if (!_editing) return;
+        _editing = false;
+        _cropDrag = CropHandle.None;
+        EditBar.Visibility = Visibility.Collapsed;
+        CropLayer.Visibility = Visibility.Collapsed;
+        CropLayer.Children.Clear();
+        Viewport.Cursor = Cursors.SizeAll;
+        if (restore && _editBase is not null && _rasterInfo is { } info)
+        {
+            ContentImage.Source = _editBase;
+            _natural = new Size(info.Width / DpiScale, info.Height / DpiScale);
+            Fit();
+            EditButton.Visibility = Visibility.Visible;
+        }
+        _editBase = null;
+        _edit = PhotoEdit.None;
+    }
+
+    private bool ConfirmDiscard() =>
+        MessageBox.Show(this, "Your rotating, flipping or cropping hasn't been saved. Throw it away?", "Discard the edits?",
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    /// <summary>Shows the turned/mirrored picture (the crop is drawn as a frame on top, not cut yet).</summary>
+    private void RefreshEditView(bool refit)
+    {
+        if (_editBase is null || _rasterInfo is not { } info) return;
+        ContentImage.Source = PhotoEditor.Render(_editBase, _edit, crop: false);
+        var (width, height) = _edit.RotatedSize(info.Width, info.Height);
+        _natural = new Size(width / DpiScale, height / DpiScale);
+        if (refit) Fit();
+        else Apply();
+        UpdateEditSize();
+    }
+
+    private void UpdateEditSize()
+    {
+        if (_rasterInfo is not { } info) return;
+        var (width, height) = _edit.OutputSize(info.Width, info.Height);
+        EditSizeText.Text = _edit.IsEmpty ? $"{width:N0} × {height:N0} px · drag the frame's edges to crop" : $"{width:N0} × {height:N0} px";
+    }
+
+    private void OnRotateLeft(object sender, RoutedEventArgs e) => ChangeEdit(_edit.RotateLeft(), refit: true);
+    private void OnRotateRight(object sender, RoutedEventArgs e) => ChangeEdit(_edit.RotateRight(), refit: true);
+    private void OnFlipHorizontal(object sender, RoutedEventArgs e) => ChangeEdit(_edit.FlipHorizontal(), refit: false);
+    private void OnFlipVertical(object sender, RoutedEventArgs e) => ChangeEdit(_edit.FlipVertical(), refit: false);
+    private void OnCancelEdit(object sender, RoutedEventArgs e) => EndEdit();
+
+    private void OnResetEdit(object sender, RoutedEventArgs e)
+    {
+        RatioFree.IsChecked = true;
+        ChangeEdit(PhotoEdit.None, refit: true);
+    }
+
+    private void ChangeEdit(PhotoEdit edit, bool refit)
+    {
+        if (!_editing) return;
+        _edit = edit;
+        RefreshEditView(refit);
+    }
+
+    private void OnRatioChecked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string tag } || !Enum.TryParse<CropRatio>(tag, out var ratio)) return;
+        _ratio = ratio;
+        if (!_editing) return;
+        if (CropAspect() is { } aspect) _edit = _edit with { Crop = CropMath.FitRatio(_edit.Crop, aspect) };
+        UpdateCropOverlay();
+        UpdateEditSize();
+    }
+
+    /// <summary>The chosen crop ratio in 0…1 units of the turned picture; null = free.</summary>
+    private double? CropAspect()
+    {
+        if (_rasterInfo is not { } info) return null;
+        var (width, height) = _edit.RotatedSize(info.Width, info.Height);
+        return CropMath.PixelAspect(_ratio, width, height) is { } aspect ? CropMath.NormAspect(aspect, width, height) : null;
+    }
+
+    private Rect ImageRect() => new(_translate.X, _translate.Y, _natural.Width * _zoom, _natural.Height * _zoom);
+
+    private Rect CropRect(Rect image) =>
+        new(image.X + _edit.Crop.X * image.Width, image.Y + _edit.Crop.Y * image.Height, _edit.Crop.Width * image.Width, _edit.Crop.Height * image.Height);
+
+    private void DragCrop(Point now)
+    {
+        var image = ImageRect();
+        if (image.Width <= 0 || image.Height <= 0) return;
+        var crop = CropMath.Drag(_cropStart, _cropDrag, (now.X - _cropDragStart.X) / image.Width, (now.Y - _cropDragStart.Y) / image.Height, CropAspect());
+        _edit = _edit with { Crop = crop };
+        UpdateCropOverlay();
+        UpdateEditSize();
+    }
+
+    /// <summary>Edges and corners within a few pixels resize; inside the frame moves it; elsewhere the picture pans.</summary>
+    private CropHandle HitCrop(Point p)
+    {
+        if (!_editing) return CropHandle.None;
+        var crop = CropRect(ImageRect());
+        const double reach = 9;
+        var inX = p.X >= crop.Left - reach && p.X <= crop.Right + reach;
+        var inY = p.Y >= crop.Top - reach && p.Y <= crop.Bottom + reach;
+        var handle = CropHandle.None;
+        if (inY && Math.Abs(p.X - crop.Left) <= reach) handle |= CropHandle.Left;
+        else if (inY && Math.Abs(p.X - crop.Right) <= reach) handle |= CropHandle.Right;
+        if (inX && Math.Abs(p.Y - crop.Top) <= reach) handle |= CropHandle.Top;
+        else if (inX && Math.Abs(p.Y - crop.Bottom) <= reach) handle |= CropHandle.Bottom;
+        if (handle == CropHandle.None && crop.Contains(p)) handle = CropHandle.Move;
+        return handle;
+    }
+
+    private static Cursor CursorFor(CropHandle handle) => handle switch
+    {
+        (CropHandle.Left | CropHandle.Top) or (CropHandle.Right | CropHandle.Bottom) => Cursors.SizeNWSE,
+        (CropHandle.Right | CropHandle.Top) or (CropHandle.Left | CropHandle.Bottom) => Cursors.SizeNESW,
+        CropHandle.Left or CropHandle.Right => Cursors.SizeWE,
+        CropHandle.Top or CropHandle.Bottom => Cursors.SizeNS,
+        CropHandle.Move => Cursors.Hand,
+        _ => Cursors.SizeAll,
+    };
+
+    /// <summary>Darkens what will be cut off and draws the frame, thirds and eight handles.</summary>
+    private void UpdateCropOverlay()
+    {
+        if (!_editing)
+        {
+            if (CropLayer.Children.Count > 0) CropLayer.Children.Clear();
+            return;
+        }
+        CropLayer.Children.Clear();
+        var image = ImageRect();
+        var crop = CropRect(image);
+        var shade = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0));
+        CropLayer.Children.Add(new System.Windows.Shapes.Path
+        {
+            Fill = shade,
+            Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(image), new RectangleGeometry(crop)),
+        });
+        var thirds = new SolidColorBrush(Color.FromArgb(110, 255, 255, 255));
+        for (var i = 1; i <= 2; i++)
+        {
+            var x = crop.X + crop.Width * i / 3;
+            var y = crop.Y + crop.Height * i / 3;
+            CropLayer.Children.Add(new System.Windows.Shapes.Line { X1 = x, X2 = x, Y1 = crop.Top, Y2 = crop.Bottom, Stroke = thirds, StrokeThickness = 1 });
+            CropLayer.Children.Add(new System.Windows.Shapes.Line { X1 = crop.Left, X2 = crop.Right, Y1 = y, Y2 = y, Stroke = thirds, StrokeThickness = 1 });
+        }
+        var frame = new System.Windows.Shapes.Rectangle { Width = crop.Width, Height = crop.Height, Stroke = Brushes.White, StrokeThickness = 1.5 };
+        System.Windows.Controls.Canvas.SetLeft(frame, crop.X);
+        System.Windows.Controls.Canvas.SetTop(frame, crop.Y);
+        CropLayer.Children.Add(frame);
+        const double size = 11;
+        foreach (var (hx, hy) in new[]
+                 {
+                     (crop.Left, crop.Top), (crop.X + crop.Width / 2, crop.Top), (crop.Right, crop.Top),
+                     (crop.Left, crop.Y + crop.Height / 2), (crop.Right, crop.Y + crop.Height / 2),
+                     (crop.Left, crop.Bottom), (crop.X + crop.Width / 2, crop.Bottom), (crop.Right, crop.Bottom),
+                 })
+        {
+            var dot = new System.Windows.Shapes.Rectangle
+            {
+                Width = size, Height = size, RadiusX = 2, RadiusY = 2, Fill = Brushes.White,
+                Stroke = new SolidColorBrush(Color.FromArgb(200, 20, 20, 22)), StrokeThickness = 1,
+            };
+            System.Windows.Controls.Canvas.SetLeft(dot, hx - size / 2);
+            System.Windows.Controls.Canvas.SetTop(dot, hy - size / 2);
+            CropLayer.Children.Add(dot);
+        }
+    }
+
+    private async Task<bool> HandleEditKeyAsync(KeyEventArgs e)
+    {
+        var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        switch (e.Key)
+        {
+            case Key.Escape when WindowStyle != WindowStyle.None:
+                EndEdit();
+                break;
+            case Key.R:
+                ChangeEdit(shift ? _edit.RotateLeft() : _edit.RotateRight(), refit: true);
+                break;
+            case Key.H:
+                ChangeEdit(_edit.FlipHorizontal(), refit: false);
+                break;
+            case Key.V:
+                ChangeEdit(_edit.FlipVertical(), refit: false);
+                break;
+            case Key.Enter:
+                await SaveEditAsync(replace: false);
+                break;
+            case Key.Left or Key.Right or Key.Space or Key.PageUp or Key.PageDown or Key.E:
+                break; // no stepping to another file or closing while editing
+            default:
+                return false;
+        }
+        e.Handled = true;
+        return true;
+    }
+
+    private async void OnSaveCopy(object sender, RoutedEventArgs e) => await SaveEditAsync(replace: false);
+
+    private async void OnReplaceOriginal(object sender, RoutedEventArgs e)
+    {
+        if (!_editing || _saving) return;
+        var source = _sources[_index];
+        var origin = source.Photo!;
+        if (_edit.IsEmpty)
+        {
+            UpdateEditSize();
+            EditSizeText.Text = "Nothing changed yet — rotate, flip or crop first";
+            return;
+        }
+        var message = origin.DiskPath is not null
+            ? $"“{source.Name}” on your PC will be overwritten with the edited photo.\n\n" +
+              (LimboFiles.Core.Locations.LocationRegistry.IsNetworkPath(origin.DiskPath)
+                  ? "It is on a network drive: there is no Recycle Bin there, so the current version can't be brought back."
+                  : "The current version goes to the Recycle Bin, so you can get it back from there.")
+            : $"The copy of “{source.Name}” stored in LIMBOFILES will be overwritten with the edited photo. This can't be undone.\n\n" +
+              "Its name, star and groups stay. Files elsewhere on your PC aren't touched.";
+        var choice = new ChoiceWindow("Replace the original?", message,
+        [
+            new Choice("Save as a copy instead", "Keep the original as it is and save the edited photo as a new file."),
+            new Choice("Replace the original", "Overwrite it with the edited photo."),
+        ]) { Owner = this };
+        if (choice.ShowDialog() != true || choice.Selected is not { } selected) return;
+        await SaveEditAsync(replace: selected == 1);
+    }
+
+    /// <summary>Decodes the photo at full size, applies the edits, writes a temporary file and lets LIMBOFILES store it.</summary>
+    private async Task SaveEditAsync(bool replace)
+    {
+        if (!_editing || _saving || _options.SavePhoto is not { } save || _rasterInfo is not { } info) return;
+        if (_edit.IsEmpty)
+        {
+            EditSizeText.Text = "Nothing changed yet — rotate, flip or crop first";
+            return;
+        }
+        var source = _sources[_index];
+        var extension = PhotoSaveRules.SaveExtension(source.Extension);
+        var edit = _edit;
+        var index = _index;
+        _saving = true;
+        EditBar.IsEnabled = false;
+        StatusText.Text = "Saving…";
+        StatusText.Visibility = Visibility.Visible;
+        string? folder = null;
+        PhotoSaveResult? result = null;
+        try
+        {
+            folder = PhotoEditor.NewTempFolder();
+            var file = Path.Combine(folder, "edited." + extension);
+            var path = source.FilePath();
+            var longSide = Math.Max(info.Width, info.Height);
+            await Task.Run(() =>
+            {
+                var full = (path is not null ? ImageService.Load(path, longSide)
+                               : source.ReadBytes() is { } bytes ? ImageService.Load(bytes, longSide) : null)
+                           ?? throw new InvalidDataException("The photo couldn't be read again at full size.");
+                PhotoEditor.Save(PhotoEditor.Render(full, edit), extension, file);
+            });
+            result = await save(new PhotoSaveRequest(source.Photo!, source.Name, file, extension, replace));
+        }
+        catch (Exception ex)
+        {
+            result = new PhotoSaveResult(false, $"The edited photo couldn't be saved: {ex.Message}");
+        }
+        finally
+        {
+            PhotoEditor.RemoveTempFolder(folder);
+            _saving = false;
+            EditBar.IsEnabled = true;
+            StatusText.Visibility = Visibility.Collapsed;
+        }
+
+        if (!result.Saved)
+        {
+            MessageBox.Show(this, result.Message, "Couldn't save the photo", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        EndEdit(restore: !replace);
+        if (replace) await ShowAsync(index); // shows the new version
+        CaptionText.Text = "✓ " + result.Message;
+    }
+
+    // ===================== Compare with… =====================
+
+    private void OnCompareWith(object sender, RoutedEventArgs e)
+    {
+        if (_sources.Count == 0) return;
+        var current = _sources[_index];
+        var others = _sources.Where((s, i) => i != _index && CompareWindow.CanCompare(current.Extension, s.Extension))
+            .Select(s => new CompareMenu.Choice(s.Name, () => _ = CompareWithAsync(current, s))).ToList();
+        CompareMenu.Show((FrameworkElement)sender, null, current.Name, others,
+            extension => CompareWindow.CanCompare(current.Extension, extension),
+            path => _ = CompareWithAsync(current, null, path));
+    }
+
+    /// <summary>Opens the compare window: the current file on the left, the chosen one (from the list or the PC) on the right.</summary>
+    private async Task CompareWithAsync(ViewerSource current, ViewerSource? other, string? pcFile = null)
+    {
+        var left = await CompareFiles.CreateAsync(current.Name, current.FilePath, current.ReadBytes);
+        CompareSource? right = other is not null
+            ? await CompareFiles.CreateAsync(other.Name, other.FilePath, other.ReadBytes)
+            : pcFile is not null && File.Exists(pcFile) ? new CompareSource(Path.GetFileName(pcFile), pcFile, new FileInfo(pcFile).Length) : null;
+        if (left is null || right is null)
+        {
+            CompareFiles.Remove(left?.TempFolder);
+            CompareFiles.Remove(right?.TempFolder);
+            MessageBox.Show(this, $"“{(left is null ? current.Name : other?.Name ?? Path.GetFileName(pcFile))}” couldn't be read for comparing (too large or unreadable).",
+                "Compare", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var window = new CompareWindow(left, right) { Owner = Owner };
+        window.Show();
+        window.Activate();
     }
 }

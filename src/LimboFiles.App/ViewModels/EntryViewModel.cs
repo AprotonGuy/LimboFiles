@@ -18,7 +18,7 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
     {
         get
         {
-            if (!_thumbnailRequested && thumbnailLoader is not null && CanPreview && !IsModel && ViewerFormats.KindOf(Extension) is not (ViewerKind.Eps or ViewerKind.Code))
+            if (!_thumbnailRequested && thumbnailLoader is not null && WantsThumbnail)
             {
                 _thumbnailRequested = true;
                 _ = LoadThumbnailAsync(thumbnailLoader);
@@ -29,6 +29,29 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
 
     public bool HasThumbnail => _thumbnail is not null;
 
+    /// <summary>Images, PDFs… small enough to preview; 3D files get a rendered picture (or the one saved in the .blend).</summary>
+    private bool WantsThumbnail => IsModel
+        ? !IsDirectory && !IsBlocked && ModelThumbnails.IsCandidate(Extension, Entry.SizeBytes) && ThumbnailKey is not null
+        : CanPreview && ViewerFormats.KindOf(Extension) is not (ViewerKind.Eps or ViewerKind.Code);
+
+    /// <summary>Name of this 3D file's stored picture (set by the contents browser); null for other files.</summary>
+    public string? ThumbnailKey { get; init; }
+
+    public ModelThumbnails? Models { get; init; }
+
+    public bool CanMakePreview => Models is { } models && ThumbnailKey is { } key && !models.IsMaking(key) && models.NeedsBlenderPreview(key, Extension);
+
+    public bool IsMakingPreview => Models is { } models && ThumbnailKey is { } key && models.IsMaking(key);
+
+    public void RefreshThumbnail()
+    {
+        _thumbnailRequested = false;
+        OnPropertyChanged(nameof(Thumbnail));
+        OnPropertyChanged(nameof(CanMakePreview));
+        OnPropertyChanged(nameof(IsMakingPreview));
+        OnPropertyChanged(nameof(Info));
+    }
+
     private async Task LoadThumbnailAsync(Func<EntryViewModel, Task<System.Windows.Media.ImageSource?>> loader)
     {
         try
@@ -37,6 +60,7 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
             if (_thumbnail is null) return;
             OnPropertyChanged(nameof(Thumbnail));
             OnPropertyChanged(nameof(HasThumbnail));
+            if (IsModel) OnPropertyChanged(nameof(Info));
         }
         catch
         {
@@ -56,6 +80,9 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
     public string Extension => IsDirectory ? "" : FileCategorizer.NormalizeExtension(Entry.Name);
     public FileCategory Category => IsDirectory ? FileCategory.Other : FileCategorizer.Categorize(Extension);
     public string Glyph => IsDirectory ? Glyphs.Folder : IsBlocked ? "" : Glyphs.For(Category);
+    /// <summary>Coloured type icon, shown when there is no preview picture (none for blocked files).</summary>
+    public System.Windows.Media.ImageSource? TypeIcon => IsBlocked ? null : TypeIcons.For(IsDirectory, Category, Extension);
+
     public long SizeBytes => IsDirectory ? folderBytes : Entry.SizeBytes;
     public string SizeText => SizeFormatter.Format(SizeBytes);
 
@@ -99,6 +126,11 @@ public sealed partial class EntryViewModel(ItemEntry entry, long folderBytes, in
             };
             if (PackedText.Length > 0) rows.Add(new("Packed", PackedText));
             if (ModifiedText.Length > 0) rows.Add(new("Modified", ModifiedText));
+            if (IsModel && Models is { } models && ThumbnailKey is { } key)
+            {
+                var picture = models.IsMaking(key) ? "Blender is making one…" : models.Describe(key, Extension);
+                if (picture is not null) rows.Add(new("Thumbnail", picture));
+            }
             if (Entry.Sha256 is { Length: > 16 } sha) rows.Add(new("SHA-256", sha[..16] + "…", sha));
             // Stored folder items hash every file; files in a linked folder (e.g. Downloads) have no hash — they aren't copied.
             rows.Add(new("Status", IsBlocked ? $"Blocked — {Entry.RejectedReason}"

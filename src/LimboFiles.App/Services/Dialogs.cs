@@ -15,11 +15,14 @@ public interface IDialogs
     /// <summary>Clearly labelled choices; returns the chosen index or null when cancelled.</summary>
     int? Choose(string title, string message, IReadOnlyList<Choice> choices);
     bool Confirm(string title, string message, bool destructive = false);
+    /// <summary>Asks for one short text; <paramref name="problem"/> explains what's wrong with it (null = fine). Null when cancelled.</summary>
+    string? Ask(string title, string message, string initial, Func<string, string?> problem);
     void ShowInfo(string title, string message);
     void ShowWarning(string title, string message);
     void ShowError(string title, string message);
     void ShowViewer(IReadOnlyList<ViewerSource> sources, int index, ViewerOptions options);
     void ShowModelViewer(IReadOnlyList<ModelItem> models, int index, ModelViewerOptions options);
+    void ShowModelCompare(ModelItem left, ModelItem right, ModelViewerOptions options);
     OpenWithChoice? ShowOpenWith(OpenWithRequest request);
 }
 
@@ -87,6 +90,12 @@ internal sealed class WpfDialogs : IDialogs
             destructive ? MessageBoxImage.Warning : MessageBoxImage.Question,
             MessageBoxResult.No) == MessageBoxResult.Yes;
 
+    public string? Ask(string title, string message, string initial, Func<string, string?> problem)
+    {
+        var window = new InputWindow(title, message, initial, problem) { Owner = Owner };
+        return window.ShowDialog() == true ? window.Value : null;
+    }
+
     public void ShowInfo(string title, string message) =>
         Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK);
 
@@ -113,6 +122,14 @@ internal sealed class WpfDialogs : IDialogs
         _modelViewer.Closed += (_, _) => _modelViewer = null;
         _modelViewer.Show();
         _modelViewer.Activate();
+    }
+
+    /// <summary>Two 3D models side by side with one shared camera (several compare windows may be open).</summary>
+    public void ShowModelCompare(ModelItem left, ModelItem right, ModelViewerOptions options)
+    {
+        var window = new ModelCompareWindow(left, right, options) { Owner = Owner };
+        window.Show();
+        window.Activate();
     }
 
     /// <summary>Opens the built-in viewer (one at a time — a new preview replaces the open one).</summary>

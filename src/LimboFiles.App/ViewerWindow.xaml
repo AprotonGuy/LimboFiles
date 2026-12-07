@@ -11,16 +11,21 @@
         <Grid.RowDefinitions>
             <RowDefinition />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Viewport: zoom with the mouse wheel, drag to pan, double-click toggles fit / 100% -->
         <Border x:Name="Viewport" ClipToBounds="True" Cursor="SizeAll"
                 MouseWheel="OnMouseWheel" MouseLeftButtonDown="OnMouseDown" MouseMove="OnMouseMove"
                 MouseLeftButtonUp="OnMouseUp" SizeChanged="OnViewportSizeChanged">
-            <Canvas>
-                <Image x:Name="ContentImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"
-                       AutomationProperties.Name="Preview" />
-            </Canvas>
+            <Grid>
+                <Canvas>
+                    <Image x:Name="ContentImage" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"
+                           AutomationProperties.Name="Preview" />
+                </Canvas>
+                <!-- Crop frame while editing a photo: drawn in code, the mouse is handled by the viewport -->
+                <Canvas x:Name="CropLayer" Visibility="Collapsed" IsHitTestVisible="False" />
+            </Grid>
         </Border>
 
         <!-- Code and text files: coloured, read-only, with the other files of this folder/zip on the left -->
@@ -62,8 +67,68 @@
             </StackPanel>
         </Border>
 
+        <!-- Photo editing: rotate, flip, crop. Nothing is written until Save as copy / Replace original -->
+        <Border x:Name="EditBar" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource Limbo.Sidebar}"
+                BorderBrush="{StaticResource Limbo.Border}" BorderThickness="0,1,0,0" Padding="12,7">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnCancelEdit" Margin="0,0,6,0" Content="Cancel"
+                            AutomationProperties.Name="Cancel editing" ToolTip="Stop editing without saving (Esc)" />
+                    <Button x:Name="ReplaceButton" Style="{StaticResource Limbo.Button}" Click="OnReplaceOriginal" Margin="0,0,6,0" Padding="12,4" MinHeight="28"
+                            AutomationProperties.Name="Replace original" Content="Replace original…" />
+                    <Button x:Name="SaveCopyButton" Style="{StaticResource Limbo.PrimaryButton}" Click="OnSaveCopy" Padding="12,4" MinHeight="28"
+                            AutomationProperties.Name="Save as copy">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE74E;" Style="{StaticResource Limbo.Icon}" FontSize="11" Margin="0,0,7,0" />
+                            <TextBlock Text="Save as copy" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="EDIT" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"
+                               Foreground="{StaticResource Limbo.TextFaint}" />
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnRotateLeft" Margin="0,0,4,0" AutomationProperties.Name="Rotate left"
+                            ToolTip="Rotate left (Shift+R)">
+                        <TextBlock Text="&#xE7AD;" Style="{StaticResource Limbo.Icon}" FontSize="12" RenderTransformOrigin="0.5,0.5">
+                            <TextBlock.RenderTransform>
+                                <ScaleTransform ScaleX="-1" />
+                            </TextBlock.RenderTransform>
+                        </TextBlock>
+                    </Button>
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnRotateRight" Margin="0,0,10,0" AutomationProperties.Name="Rotate right"
+                            ToolTip="Rotate right (R)">
+                        <TextBlock Text="&#xE7AD;" Style="{StaticResource Limbo.Icon}" FontSize="12" />
+                    </Button>
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnFlipHorizontal" Margin="0,0,4,0" Content="Flip ↔"
+                            AutomationProperties.Name="Flip horizontal" ToolTip="Mirror left ↔ right (H)" />
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnFlipVertical" Margin="0,0,14,0" Content="Flip ↕"
+                            AutomationProperties.Name="Flip vertical" ToolTip="Mirror top ↕ bottom (V)" />
+                    <TextBlock Text="Crop" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource Limbo.TextDim}" />
+                    <Border Background="{StaticResource Limbo.Card}" CornerRadius="8" Padding="2" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="RatioFree" Style="{StaticResource Limbo.Segment}" GroupName="CropRatio" Content="Free" Tag="Free"
+                                         IsChecked="True" Checked="OnRatioChecked" AutomationProperties.Name="Crop free" ToolTip="Drag the edges or corners of the frame freely" />
+                            <RadioButton Style="{StaticResource Limbo.Segment}" GroupName="CropRatio" Content="1:1" Tag="Square"
+                                         Checked="OnRatioChecked" AutomationProperties.Name="Crop 1:1" ToolTip="Square" />
+                            <RadioButton Style="{StaticResource Limbo.Segment}" GroupName="CropRatio" Content="4:3" Tag="FourThree"
+                                         Checked="OnRatioChecked" AutomationProperties.Name="Crop 4:3" ToolTip="4:3 (3:4 for upright photos)" />
+                            <RadioButton Style="{StaticResource Limbo.Segment}" GroupName="CropRatio" Content="16:9" Tag="SixteenNine"
+                                         Checked="OnRatioChecked" AutomationProperties.Name="Crop 16:9" ToolTip="16:9 (9:16 for upright photos)" />
+                            <RadioButton Style="{StaticResource Limbo.Segment}" GroupName="CropRatio" Content="Original" Tag="Original"
+                                         Checked="OnRatioChecked" AutomationProperties.Name="Crop original ratio" ToolTip="Same proportions as the photo" />
+                        </StackPanel>
+                    </Border>
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnResetEdit" Content="Reset" AutomationProperties.Name="Reset edits"
+                            ToolTip="Undo all rotating, flipping and cropping" />
+                    <TextBlock x:Name="EditSizeText" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="11.5"
+                               Foreground="{StaticResource Limbo.TextFaint}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
         <!-- Toolbar -->
-        <Border x:Name="Toolbar" Grid.Row="1" Background="{StaticResource Limbo.Sidebar}" BorderBrush="{StaticResource Limbo.Border}"
+        <Border x:Name="Toolbar" Grid.Row="2" Background="{StaticResource Limbo.Sidebar}" BorderBrush="{StaticResource Limbo.Border}"
                 BorderThickness="0,1,0,0" Padding="12,7">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
@@ -74,6 +139,20 @@
                                Foreground="{StaticResource Limbo.TextDim}" />
                     <Button Style="{StaticResource Limbo.SmallButton}" Click="OnNext" AutomationProperties.Name="Next" ToolTip="Next (→)">
                         <TextBlock Text="&#xE76C;" Style="{StaticResource Limbo.Icon}" FontSize="11" />
+                    </Button>
+                    <Button Style="{StaticResource Limbo.SmallButton}" Click="OnCompareWith" Margin="12,0,0,0" AutomationProperties.Name="Compare with"
+                            ToolTip="Put this file next to another one: a file from this list or a file on this PC">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE89F;" Style="{StaticResource Limbo.Icon}" FontSize="11" Margin="0,0,6,0" />
+                            <TextBlock Text="Compare with…" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="EditButton" Style="{StaticResource Limbo.SmallButton}" Click="OnStartEdit" Margin="6,0,0,0" AutomationProperties.Name="Edit photo"
+                            Visibility="Collapsed" ToolTip="Rotate, flip or crop this photo (E). Saved as a new copy unless you choose Replace original">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE70F;" Style="{StaticResource Limbo.Icon}" FontSize="11" Margin="0,0,6,0" />
+                            <TextBlock Text="Edit" />
+                        </StackPanel>
                     </Button>
                 </StackPanel>
 

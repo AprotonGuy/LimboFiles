@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using LimboFiles.App.Services;
 using LimboFiles.Core;
 using LimboFiles.Core.Archives;
+using LimboFiles.Core.Images;
 using LimboFiles.Core.Linked;
 using LimboFiles.Core.Locations;
 using LimboFiles.Core.Logging;
@@ -24,6 +25,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IDialogs _dialogs;
     private readonly ILimboLog _log;
     private readonly ThumbnailCache _thumbnails;
+    private readonly ModelThumbnails _models;
     private CancellationTokenSource? _importCts;
     private int _detailsVersion;
 
@@ -32,8 +34,10 @@ public sealed partial class MainViewModel : ObservableObject
         _vault = vault;
         _dialogs = dialogs;
         _log = log;
-        _thumbnails = new ThumbnailCache(vault, log);
         Settings = vault.Settings.Load();
+        _models = new ModelThumbnails(vault.Paths, log, () => Settings.BlendPreviewsWithBlender, WebViewFolder);
+        _models.Changed += key => System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => OnModelThumbnailChanged(key));
+        _thumbnails = new ThumbnailCache(vault, log, _models);
         _isListView = Settings.IsListView;
 
         Categories =
@@ -102,7 +106,7 @@ public sealed partial class MainViewModel : ObservableObject
     private CodePreview? _detailCode;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedCommand), nameof(PreviewSelectedCommand), nameof(OpenSelectedCommand), nameof(OpenWithSelectedCommand), nameof(TogglePinSelectedCommand), nameof(BrowseSelectedCommand), nameof(SaveSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedCommand), nameof(PreviewSelectedCommand), nameof(OpenSelectedCommand), nameof(OpenWithSelectedCommand), nameof(TogglePinSelectedCommand), nameof(BrowseSelectedCommand), nameof(SaveSelectedCommand), nameof(RenameSelectedCommand), nameof(ToggleFavoriteSelectedCommand))]
     [NotifyPropertyChangedFor(nameof(SelectedPinLabel))]
     private ItemViewModel? _selectedItem;
 
@@ -116,7 +120,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsBrowsing => Contents is not null;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ImportFilesCommand), nameof(MoveFilesCommand), nameof(ImportFoldersCommand), nameof(DeleteSelectedCommand), nameof(SaveSelectedCommand), nameof(EmptyLimboFilesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportFilesCommand), nameof(MoveFilesCommand), nameof(ImportFoldersCommand), nameof(DeleteSelectedCommand), nameof(SaveSelectedCommand), nameof(EmptyLimboFilesCommand), nameof(RenameSelectedCommand))]
     private bool _isBusy;
 
     [ObservableProperty] private bool _canCancel;
@@ -386,9 +390,68 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsChanged?.Invoke(this, updated);
     }
 
+    /// <summary>3D pictures (rendered, saved in a .blend, made by Blender or chosen in the viewer) for library items and contents entries.</summary>
+    internal ModelThumbnails ModelThumbnails => _models;
+
+    /// <summary>WebView2 keeps its cache inside LIMBOFILES' own folder.</summary>
+    private string WebViewFolder => Path.Combine(_vault.Paths.Root, "Cache", "WebView2");
+
+    /// <summary>A 3D picture was stored, reset or Blender started/finished: show it on the tile and in the inspector.</summary>
+    private void OnModelThumbnailChanged(string key)
+    {
+        if (key.Length == 32)
+        {
+            foreach (var item in Items)
+            {
+                if (item.Id != key) continue;
+                item.RefreshThumbnail();
+                if (item == SelectedItem) DetailImage = item.Thumbnail ?? DetailImage;
+            }
+        }
+        Contents?.RefreshThumbnail(key);
+    }
+
+    partial void OnSelectedItemChanging(ItemViewModel? value)
+    {
+        if (SelectedItem is { } old) old.PropertyChanged -= OnSelectedItemPropertyChanged;
+    }
+
+    /// <summary>A 3D tile's picture arrives after selection: show it large in the inspector too.</summary>
+    private void OnSelectedItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ItemViewModel.Thumbnail) && sender is ItemViewModel { IsModelFile: true } item && item == SelectedItem && item.HasThumbnail)
+            DetailImage = item.Thumbnail;
+    }
+
+    /// <summary>Lets Blender (in the background, no window) make a picture of the selected .blend file.</summary>
+    [RelayCommand]
+    private async Task MakePreviewSelected()
+    {
+        if (SelectedItem is not { CanMakePreview: true } item) return;
+        await MakeBlenderPreviewAsync(_thumbnails.ModelRequest(item.Item), item.RefreshThumbnail);
+    }
+
+    internal async Task MakeBlenderPreviewAsync(ModelThumbnailRequest request, Action refresh)
+    {
+        if (BlenderImport.FindNewest() is null)
+        {
+            _dialogs.ShowError("Blender not found", "A preview of a .blend file is made by Blender. Install Blender (blender.org) and try again.");
+            return;
+        }
+        StatusMessage = $"Blender is making a preview of {request.Name}…";
+        var task = _models.MakeBlenderPreviewAsync(request);
+        refresh();
+        var ok = await task;
+        refresh();
+        StatusMessage = ok ? $"Preview of {request.Name} is ready." : $"Blender couldn't make a preview of {request.Name}.";
+    }
+
     partial void OnSelectedItemChanged(ItemViewModel? value)
     {
+        if (IsRenaming && value != _renameTarget) _ = CommitRenameAsync(); // like Explorer: clicking elsewhere keeps the new name
+        if (value is not null) value.PropertyChanged += OnSelectedItemPropertyChanged;
         _ = LoadDetailsAsync(value);
+        _ = Peek.ShowAsync(value);
         RefreshOpenTarget();
         KeepCopySelectedCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(DeleteSelectedLabel));
@@ -424,7 +487,7 @@ public sealed partial class MainViewModel : ObservableObject
             var stats = item.Item.Kind == ItemKind.Linked
                 ? await Task.Run(() =>
                 {
-                    var entries = LinkedFolder.Enumerate(item.Item.SourcePath!);
+                    var entries = LinkedFolder.Enumerate(item.Item.SourcePath!, _vault.Paths.Root);
                     return new EntryStats(entries.Count(e => !e.IsDirectory), entries.Count(e => e.IsDirectory));
                 })
                 : await Task.Run(() => _vault.Items.GetEntryStats(item.Id));
@@ -477,13 +540,13 @@ public sealed partial class MainViewModel : ObservableObject
             if (!visible.Contains(selected)) visible.Insert(0, selected);
             var models = visible.Select(i => new ModelItem(i.Name, i.Item.Extension, i.SizeBytes,
                 () => new LimboFiles.Core.Models3D.SingleFileModelSource(FilePathOf(i.Item)),
-                () => _ = OpenWithAsync(i.Item, null, useDefault: true))).ToList();
+                () => _ = OpenWithAsync(i.Item, null, useDefault: true), i.Item.Kind is ItemKind.File or ItemKind.LinkedFile ? i.Id : null)).ToList();
             ShowModelViewer(models, visible.IndexOf(selected));
             return;
         }
         if (!visible.Contains(selected)) visible.Insert(0, selected);
         var sources = visible.Select(i => new ViewerSource(i.Name, $"{i.TypeLabel} · {i.SizeText}", i.Item.Extension,
-            () => FilePathOf(i.Item), () => null, () => _ = OpenWithAsync(i.Item, null, useDefault: true))).ToList();
+            () => FilePathOf(i.Item), () => null, () => _ = OpenWithAsync(i.Item, null, useDefault: true), PhotoOriginOf(i.Item))).ToList();
         ShowViewer(sources, visible.IndexOf(selected));
     }
 
@@ -493,7 +556,15 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Opens the 3D viewer with the remembered look; WebView2 keeps its cache inside LIMBOFILES' own folder.</summary>
     internal void ShowModelViewer(IReadOnlyList<ModelItem> models, int index) =>
-        _dialogs.ShowModelViewer(models, index, new ModelViewerOptions(
+        _dialogs.ShowModelViewer(models, index, ModelOptions());
+
+    internal void ShowModelCompare(ModelItem left, ModelItem right) => _dialogs.ShowModelCompare(left, right, ModelOptions());
+
+    internal void ShowCompare(CompareSource left, CompareSource right) => _dialogs.ShowCompare(left, right);
+
+    /// <summary>The remembered 3D look (background, light) for the viewer and the 3D compare; changes are saved back.</summary>
+    private ModelViewerOptions ModelOptions() =>
+        new(
             Settings.ModelBackground,
             Settings.ModelLight,
             (background, light) => UpdateSettings(s => s with
@@ -502,15 +573,143 @@ public sealed partial class MainViewModel : ObservableObject
                 ModelLight = light ?? s.ModelLight,
             }),
             OpenFileExternally,
-            Path.Combine(_vault.Paths.Root, "Cache", "WebView2"),
-            _log));
+            WebViewFolder,
+            _log,
+            _models);
 
     /// <summary>Opens the built-in viewer with the remembered background and Open-with-default-app support.</summary>
     internal void ShowViewer(IReadOnlyList<ViewerSource> sources, int index) =>
         _dialogs.ShowViewer(sources, index, new ViewerOptions(
             Settings.ViewerBackground,
             background => UpdateSettings(s => s with { ViewerBackground = background }),
-            OpenFileExternally));
+            OpenFileExternally,
+            SavePhotoAsync));
+
+    /// <summary>Where an edited copy of this item goes: next to a file on the PC, or into LIMBOFILES for a stored file.</summary>
+    private static PhotoOrigin? PhotoOriginOf(VaultItem item) => item.Kind switch
+    {
+        ItemKind.LinkedFile when item.SourcePath is { } path => new PhotoOrigin(null, path),
+        ItemKind.File when !item.IsArchive => new PhotoOrigin(item.Id, null),
+        _ => null,
+    };
+
+    // ===================== Photo editing =====================
+
+    /// <summary>
+    /// Stores an edited photo from the viewer. A copy (the default) goes next to a file on the PC, or into LIMBOFILES as a
+    /// new item for stored files and photos inside zips. Replacing overwrites the vault copy, or — for a file on the PC —
+    /// sends the current version to the Recycle Bin first. The viewer has already asked before a replace.
+    /// </summary>
+    internal async Task<PhotoSaveResult> SavePhotoAsync(PhotoSaveRequest request)
+    {
+        try
+        {
+            if (request.Replace) return await ReplacePhotoAsync(request);
+            if (request.Origin.DiskPath is { } diskPath)
+            {
+                var folder = Path.GetDirectoryName(diskPath)!;
+                var name = PhotoSaveRules.CopyName(request.SourceName, request.Extension,
+                    n => File.Exists(Path.Combine(folder, n)) || Directory.Exists(Path.Combine(folder, n)));
+                var target = Path.Combine(folder, name);
+                await Task.Run(() => File.Copy(request.EditedFile, target, overwrite: false));
+                _log.Info($"Saved an edited copy of '{diskPath}' as '{target}'.");
+                await RefreshAfterDiskChangeAsync();
+                StatusMessage = $"Saved “{name}” next to the original in {Path.GetFileName(folder)}";
+                return new PhotoSaveResult(true, $"Saved as “{name}” next to the original");
+            }
+
+            var copyName = PhotoSaveRules.CopyName(request.SourceName, request.Extension,
+                n => Items.Any(i => string.Equals(i.Name, n, StringComparison.OrdinalIgnoreCase)));
+            var temp = PhotoEditor.NewTempFolder();
+            try
+            {
+                var file = Path.Combine(temp, copyName);
+                File.Copy(request.EditedFile, file);
+                var outcomes = await Task.Run(() => _vault.Import.ImportAsync([file], ImportMode.Copy));
+                if (outcomes.FirstOrDefault() is not { Item: { } item })
+                    return new PhotoSaveResult(false, outcomes.FirstOrDefault()?.Message ?? "The copy couldn't be added to LIMBOFILES.");
+                Items.Add(new ItemViewModel(item, _thumbnails));
+                RefreshDerived();
+                _log.Info($"Saved an edited copy of '{request.SourceName}' in the vault as item {item.Id}.");
+                StatusMessage = $"Saved “{copyName}” in LIMBOFILES";
+                return new PhotoSaveResult(true, $"Saved as “{copyName}” in LIMBOFILES");
+            }
+            finally
+            {
+                PhotoEditor.RemoveTempFolder(temp);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Saving an edited photo of '{request.SourceName}' failed", ex);
+            return new PhotoSaveResult(false, ImportService.Describe(ex));
+        }
+    }
+
+    private async Task<PhotoSaveResult> ReplacePhotoAsync(PhotoSaveRequest request)
+    {
+        if (request.Origin.StoredItemId is { } id)
+        {
+            var outcome = await _vault.Replace.ReplaceStoredFileAsync(id, request.EditedFile);
+            if (!outcome.Replaced) return new PhotoSaveResult(false, outcome.Message ?? "The original couldn't be replaced.");
+            if (Items.FirstOrDefault(i => i.Id == id) is { } vm && outcome.Item is { } fresh)
+            {
+                vm.Item = fresh;
+                vm.RefreshThumbnail();
+                if (vm == SelectedItem) _ = LoadDetailsAsync(vm); // the big picture and its colours
+            }
+            RefreshDerived();
+            StatusMessage = $"Replaced “{request.SourceName}” with the edited photo";
+            return new PhotoSaveResult(true, "The original was replaced with the edited photo");
+        }
+        if (request.Origin.DiskPath is not { } path) return new PhotoSaveResult(false, "A photo inside a zip or a stored folder can't be replaced — save a copy instead.");
+        if (!File.Exists(path)) return new PhotoSaveResult(false, "The original file is no longer there.");
+
+        // The edited photo is written next to the original first, so the old one only goes once the new one is complete.
+        var temp = Path.Combine(Path.GetDirectoryName(path)!, $".{Path.GetFileName(path)}.limboedit");
+        await Task.Run(() =>
+        {
+            File.Copy(request.EditedFile, temp, overwrite: true);
+            try
+            {
+                RecycleBin.Send(path);
+            }
+            catch
+            {
+                try { File.Delete(temp); } catch { /* best effort */ }
+                throw;
+            }
+            try
+            {
+                File.Move(temp, path);
+            }
+            catch (Exception ex)
+            {
+                throw new IOException($"The old version is in the Recycle Bin, but the edited photo couldn't take its place ({ex.Message}). " +
+                                      $"It was left as “{Path.GetFileName(temp)}” in the same folder.", ex);
+            }
+        });
+        _log.Info($"Replaced '{path}' with an edited version (old version to the Recycle Bin).");
+        try
+        {
+            File.Delete(_vault.Paths.ThumbFile(LinkedFolder.IdFor(path))); // its picture is cached by path
+        }
+        catch
+        {
+            // Not cached yet.
+        }
+        await RefreshAfterDiskChangeAsync();
+        StatusMessage = $"Replaced “{request.SourceName}” — the old version is in the Recycle Bin";
+        return new PhotoSaveResult(true, "The original was replaced — the old version is in the Recycle Bin");
+    }
+
+    /// <summary>Files shown from the PC changed: refresh the library and an open folder.</summary>
+    private async Task RefreshAfterDiskChangeAsync()
+    {
+        await RefreshLinkedItemsAsync();
+        if (Contents is { } contents && contents.Owner.Item.IsLinked) await contents.ReloadAsync();
+        if (SelectedItem is { IsLinked: true } selected) _ = LoadDetailsAsync(selected);
+    }
 
     private bool CanPreviewSelected() => SelectedItem is { CanPreview: true };
 
@@ -1356,7 +1555,8 @@ public sealed partial class MainViewModel : ObservableObject
         UpdateSettings(s => s with { LinkedFolders = [.. s.LinkedFolders, full] });
         LoadLinkedFolders();
         _ = RefreshLinkedItemsAsync();
-        StatusMessage = $"“{Path.GetFileName(full)}” is now in your library and under FOLDERS in the sidebar";
+        StatusMessage = $"“{(Path.GetFileName(full) is { Length: > 0 } shown ? shown : full)}” is now in your library and under FOLDERS in the sidebar" +
+                        (Path.GetPathRoot(full) is { } drive && SamePath(drive, full) ? $" — a whole drive: LIMBOFILES lists up to {LinkedFolder.MaxEntries:N0} files of it" : "");
         return LinkedFolders.FirstOrDefault(f => SamePath(f.Path, full));
     }
 
@@ -1377,6 +1577,11 @@ public sealed partial class MainViewModel : ObservableObject
     internal async Task DeleteLinkedEntriesAsync(ContentsViewModel contents, IReadOnlyList<EntryViewModel> entries)
     {
         if (entries.Count == 0 || contents.Owner.Item.SourcePath is not { } root || IsBusy) return;
+        if (entries.FirstOrDefault(e => LinkedFolder.HoldsStorage(LinkedFolder.FullPath(root, e.Path), _vault.Paths)) is { } holder)
+        {
+            _dialogs.ShowWarning("Can't delete this folder", $"“{holder.Name}” holds LIMBOFILES' own storage, so it can't be deleted from here.");
+            return;
+        }
         var folderName = contents.Owner.Name;
         var list = string.Join("\n", entries.Take(10).Select(e => $"• {e.Name}{(e.IsDirectory ? "  (folder, with everything in it)" : "")}"));
         if (entries.Count > 10) list += $"\n…and {entries.Count - 10} more";
@@ -1461,7 +1666,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 try
                 {
-                    return LinkedFolder.ListTopLevel(f);
+                    return LinkedFolder.ListTopLevel(f, _vault.Paths.Root);
                 }
                 catch (Exception ex)
                 {
@@ -1484,7 +1689,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
             var present = Items.Where(i => i.IsLinked).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
             foreach (var item in found.Where(i => !present.Contains(i.Id)))
-                Items.Add(new ItemViewModel(item, _thumbnails));
+                Items.Add(new ItemViewModel(item with { IsFavorite = IsFavoritePath(item.SourcePath) }, _thumbnails));
             _linkedRefreshedUtc = DateTime.UtcNow;
             RefreshView();
         }
@@ -1506,6 +1711,11 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var paths = items.Where(i => i.Item.SourcePath is not null).Select(i => (i.Name, Path: i.Item.SourcePath!, i.IsFolder)).ToList();
         if (paths.Count == 0) return;
+        if (paths.FirstOrDefault(p => LinkedFolder.HoldsStorage(p.Path, _vault.Paths)) is { Path: not null } holder)
+        {
+            _dialogs.ShowWarning("Can't delete this folder", $"“{holder.Name}” holds LIMBOFILES' own storage, so it can't be deleted from here.");
+            return;
+        }
         var list = string.Join("\n", paths.Take(10).Select(p => $"• {p.Name}{(p.IsFolder ? "  (folder, with everything in it)" : "")}"));
         if (paths.Count > 10) list += $"\n…and {paths.Count - 10} more";
         var network = paths.Any(p => LocationRegistry.IsNetworkPath(p.Path));
@@ -1830,6 +2040,19 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     private bool CanBrowseSelected() => SelectedItem is { CanBrowse: true };
+
+    private PeekViewModel? _peek;
+
+    /// <summary>The files inside the selected zip or folder, listed in the details panel as soon as it is selected.</summary>
+    public PeekViewModel Peek => _peek ??= new PeekViewModel((item, ct) => _vault.Archives.PeekEntries(item, ct), OpenPeekLineAsync);
+
+    /// <summary>A click in that list: opens the zip/folder (a zip from a folder on the PC gets its copy first) at that file or folder.</summary>
+    private async Task OpenPeekLineAsync(LimboFiles.Core.Archives.PeekLine line)
+    {
+        if (SelectedItem is not { CanBrowse: true }) return;
+        await BrowseSelected();
+        Contents?.Reveal(line.Path, line.IsFolder);
+    }
 
     /// <summary>
     /// A zip (or 7z, rar…) shown from e.g. Downloads: to open it inside LIMBOFILES — browse, preview and drag files
@@ -2220,18 +2443,36 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedItems.Count > 1 ? SelectedItems : SelectedItem is { } item ? [item] : [];
 
     private static bool IsComparable(ItemViewModel item) =>
-        item.IsAvailable && item.CanPreview && ViewerFormats.KindOf(item.Item.Extension) is ViewerKind.Raster or ViewerKind.AnimatedGif;
+        item.IsAvailable && item.CanPreview
+        && (CompareWindow.CanCompare(item.Item.Extension) || ModelCompareWindow.CanCompare(item.Item.Extension));
 
-    /// <summary>Side-by-side comparison of two selected images (stored originals, read-only).</summary>
+    private static bool AreModels(ItemViewModel a, ItemViewModel b) =>
+        ModelCompareWindow.CanCompare(a.Item.Extension) && ModelCompareWindow.CanCompare(b.Item.Extension);
+
+    /// <summary>
+    /// Side-by-side comparison of two selected pictures (images, SVGs, PDF/AI pages), two text/code files,
+    /// or two 3D models with one shared camera (originals, read-only).
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanCompareSelected))]
     private void CompareSelected()
     {
         if (!CanCompareSelected()) return;
+        var (left, right) = (SelectedItems[0], SelectedItems[1]);
+        if (AreModels(left, right))
+        {
+            ModelItem Model(ItemViewModel i) => new(i.Name, i.Item.Extension, i.SizeBytes,
+                () => new LimboFiles.Core.Models3D.SingleFileModelSource(FilePathOf(i.Item)),
+                () => _ = OpenWithAsync(i.Item, null, useDefault: true));
+            _dialogs.ShowModelCompare(Model(left), Model(right), ModelOptions());
+            return;
+        }
         CompareSource Source(ItemViewModel i) => new(i.Name, FilePathOf(i.Item), i.SizeBytes);
-        _dialogs.ShowCompare(Source(SelectedItems[0]), Source(SelectedItems[1]));
+        _dialogs.ShowCompare(Source(left), Source(right));
     }
 
-    private bool CanCompareSelected() => SelectedItems.Count == 2 && SelectedItems.All(IsComparable);
+    private bool CanCompareSelected() => SelectedItems.Count == 2 && SelectedItems.All(IsComparable)
+        && (CompareWindow.CanCompare(SelectedItems[0].Item.Extension, SelectedItems[1].Item.Extension)
+            || AreModels(SelectedItems[0], SelectedItems[1]));
 
     /// <summary>Saves several items into one folder; afterwards offers to remove the ones that were saved completely.</summary>
     private async Task SaveManyAsync(IReadOnlyList<ItemViewModel> owners)
@@ -2668,6 +2909,320 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedPinLabel));
     }
 
+    // ===================== Favorites (star) =====================
+
+    /// <summary>Starred items that aren't in a group, A–Z: listed below the groups in the sidebar's Favorites.</summary>
+    public IReadOnlyList<ItemViewModel> FavoriteItems { get; private set; } = [];
+
+    /// <summary>The user's folders inside Favorites, in their order.</summary>
+    public IReadOnlyList<FavoriteGroupViewModel> FavoriteGroups { get; private set; } = [];
+
+    public bool HasFavorites => FavoriteItems.Count > 0 || FavoriteGroups.Count > 0;
+
+    /// <summary>Names of the groups, for the "Favorite group" menus.</summary>
+    internal IReadOnlyList<string> FavoriteGroupNames => Settings.FavoriteGroups.Select(g => g.Name).ToList();
+
+    private static string FavoriteKey(ItemViewModel item) =>
+        item.IsLinked ? FavoriteKeys.ForPath(item.Item.SourcePath ?? "") : FavoriteKeys.ForItem(item.Id);
+
+    /// <summary>The group a favourite is in, or null.</summary>
+    internal string? FavoriteGroupOf(ItemViewModel item)
+    {
+        var key = FavoriteKey(item);
+        return Settings.FavoriteGroups.FirstOrDefault(g => g.Members.Any(m => FavoriteKeys.Same(m, key)))?.Name;
+    }
+
+    /// <summary>
+    /// The + next to "Favorites", "New group…" in the menus and the "new group" drop zone. The parameter (one item or a
+    /// list) is moved into the new group.
+    /// </summary>
+    [RelayCommand]
+    private void NewFavoriteGroup(object? parameter)
+    {
+        var items = AsItems(parameter);
+        var name = _dialogs.Ask("New group",
+            items.Count switch
+            {
+                0 => "Groups keep Favorites tidy. Drag favourites onto a group, or right-click them.",
+                1 => $"“{items[0].Name}” goes into the new group.",
+                _ => $"These {items.Count} items go into the new group.",
+            },
+            "", n => FavoriteKeys.GroupNameProblem(n, Settings.FavoriteGroups));
+        if (name is null) return;
+        UpdateSettings(s => s with { FavoriteGroups = [.. s.FavoriteGroups, new FavoriteGroup(name, [])] });
+        if (items.Count > 0)
+        {
+            MoveToFavoriteGroup(items, name);
+            return;
+        }
+        RefreshFavorites();
+        StatusMessage = $"Made the group “{name}” in Favorites";
+    }
+
+    private static IReadOnlyList<ItemViewModel> AsItems(object? parameter) => parameter switch
+    {
+        ItemViewModel item => [item],
+        IEnumerable<ItemViewModel> items => items.Distinct().ToList(),
+        _ => [],
+    };
+    [RelayCommand]
+    private void RenameFavoriteGroup(FavoriteGroupViewModel? group)
+    {
+        if (group is null) return;
+        var name = _dialogs.Ask("Rename group", "The favourites in it stay where they are.", group.Name,
+            n => FavoriteKeys.GroupNameProblem(n, Settings.FavoriteGroups, except: group.Name));
+        if (name is null || name == group.Name) return;
+        UpdateSettings(s => s with
+        {
+            FavoriteGroups = s.FavoriteGroups.Select(g => g.Name == group.Name ? g with { Name = name } : g).ToList(),
+        });
+        RefreshFavorites();
+        StatusMessage = $"Renamed the group to “{name}”";
+    }
+
+    /// <summary>Removes only the group: its favourites stay in Favorites (ungrouped).</summary>
+    [RelayCommand]
+    private void DeleteFavoriteGroup(FavoriteGroupViewModel? group)
+    {
+        if (group is null) return;
+        UpdateSettings(s => s with { FavoriteGroups = s.FavoriteGroups.Where(g => g.Name != group.Name).ToList() });
+        RefreshFavorites();
+        StatusMessage = group.Count == 0
+            ? $"Deleted the group “{group.Name}”"
+            : $"Deleted the group “{group.Name}” — its {group.Count} favourite(s) are still in Favorites";
+    }
+
+    /// <summary>Puts an item in a group (null = no group). An item that isn't a favourite yet gets its star too.</summary>
+    internal void MoveToFavoriteGroup(ItemViewModel item, string? group) => MoveToFavoriteGroup([item], group);
+
+    /// <summary>Puts several items in a group at once (dragged or marked ones); items without a star get one.</summary>
+    internal void MoveToFavoriteGroup(IReadOnlyList<ItemViewModel> items, string? group)
+    {
+        foreach (var item in items.Where(i => !i.IsFavorite)) SetFavorite(item, true);
+        var moving = items.Where(i => i.IsFavorite).ToList(); // ones that couldn't be starred were already explained
+        if (moving.Count == 0) return;
+        UpdateSettings(s => s with
+        {
+            FavoriteGroups = moving.Aggregate(s.FavoriteGroups, (groups, item) => FavoriteKeys.Move(groups, FavoriteKey(item), group)),
+        });
+        ClearFavoriteMarks();
+        RefreshFavorites();
+        var what = moving.Count == 1 ? $"“{moving[0].Name}”" : $"{moving.Count} items";
+        StatusMessage = group is null ? $"{what} no longer in a group" : $"Moved {what} to “{group}”";
+    }
+
+    // ----- Several favourites at once: Ctrl/Shift-click in the sidebar -----
+
+    private ItemViewModel? _favoriteAnchor;
+
+    /// <summary>Favourites in the order the sidebar shows them (items in closed groups are hidden).</summary>
+    private List<ItemViewModel> VisibleFavorites =>
+        FavoriteGroups.Where(g => g.IsExpanded).SelectMany(g => g.Items).Concat(FavoriteItems).ToList();
+
+    /// <summary>The Ctrl/Shift-clicked favourites, in sidebar order.</summary>
+    internal IReadOnlyList<ItemViewModel> MarkedFavorites => VisibleFavorites.Where(i => i.IsFavoriteMarked).ToList();
+
+    /// <summary>Ctrl-click adds/removes one; Shift-click marks everything from the last clicked one up to this one.</summary>
+    internal void MarkFavorite(ItemViewModel item, bool extend)
+    {
+        var visible = VisibleFavorites;
+        var from = _favoriteAnchor is { } anchor ? visible.IndexOf(anchor) : -1;
+        if (extend && from >= 0)
+        {
+            var to = visible.IndexOf(item);
+            if (to < 0) return;
+            for (var i = 0; i < visible.Count; i++) visible[i].IsFavoriteMarked = i >= Math.Min(from, to) && i <= Math.Max(from, to);
+        }
+        else
+        {
+            // The first Ctrl-click also marks the favourite that was clicked just before, like Explorer keeps the selection.
+            if (!visible.Any(i => i.IsFavoriteMarked) && _favoriteAnchor is { } last && last != item && visible.Contains(last))
+                last.IsFavoriteMarked = true;
+            item.IsFavoriteMarked = !item.IsFavoriteMarked;
+            _favoriteAnchor = item;
+        }
+        var count = visible.Count(i => i.IsFavoriteMarked);
+        StatusMessage = count == 0 ? "" : $"{count} favourite(s) marked — drag them onto a group (or the “new group” spot), or right-click";
+    }
+
+    internal void ClearFavoriteMarks()
+    {
+        foreach (var item in Items.Where(i => i.IsFavoriteMarked)) item.IsFavoriteMarked = false;
+        _favoriteAnchor = null;
+    }
+
+    /// <summary>True while favourites are being dragged in the sidebar: shows the "new group" drop zone.</summary>
+    [ObservableProperty]
+    private bool _isDraggingFavorites;
+    private void OnFavoriteGroupExpandedChanged(FavoriteGroupViewModel group, bool expanded) =>
+        UpdateSettings(s => s with
+        {
+            FavoriteGroups = s.FavoriteGroups.Select(g => g.Name == group.Name ? g with { Collapsed = !expanded } : g).ToList(),
+        });
+
+    [RelayCommand(CanExecute = nameof(CanToggleFavoriteSelected))]
+    private void ToggleFavoriteSelected()
+    {
+        if (SelectedItem is { } item) SetFavorite(item, !item.IsFavorite);
+    }
+
+    private bool CanToggleFavoriteSelected() => SelectedItem is not null;
+
+    /// <summary>The star on a tile (or "Remove from Favorites" in the sidebar).</summary>
+    [RelayCommand]
+    private void ToggleFavoriteItem(ItemViewModel? item)
+    {
+        if (item is not null) SetFavorite(item, !item.IsFavorite);
+    }
+
+    /// <summary>Clicking a favourite in the sidebar shows and selects it in the library.</summary>
+    [RelayCommand]
+    private void ShowFavorite(ItemViewModel? item)
+    {
+        ClearFavoriteMarks();
+        if (item is not null)
+        {
+            _favoriteAnchor = item;
+            Reveal(item);
+        }
+    }
+
+    private void SetFavorite(ItemViewModel item, bool favorite)
+    {
+        try
+        {
+            if (item.IsLinked)
+            {
+                // Files shown from a folder aren't in the database: their star is kept by path in the settings.
+                if (item.Item.SourcePath is not { } path) return;
+                var others = Settings.FavoritePaths.Where(p => !SamePath(p, path)).ToList();
+                UpdateSettings(s => s with { FavoritePaths = favorite ? [.. others, path] : others });
+            }
+            else
+            {
+                _vault.Items.SetFavorite(item.Id, favorite);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Could not change the star of {item.Id}", ex);
+            _dialogs.ShowError("Couldn't change Favorites", ex.Message);
+            return;
+        }
+        if (!favorite && FavoriteGroupOf(item) is not null) // no longer a favourite → out of its group too
+            UpdateSettings(s => s with { FavoriteGroups = FavoriteKeys.Move(s.FavoriteGroups, FavoriteKey(item), null) });
+        item.Item = item.Item with { IsFavorite = favorite };
+        if (!favorite) item.IsFavoriteMarked = false;
+        RefreshFavorites();
+        StatusMessage = favorite ? $"Added “{item.Name}” to Favorites" : $"Removed “{item.Name}” from Favorites";
+    }
+
+    private bool IsFavoritePath(string? path) => path is not null && Settings.FavoritePaths.Any(p => SamePath(p, path));
+
+    private void RefreshFavorites()
+    {
+        var starred = Items.Where(i => i.IsFavorite).ToList();
+        var placed = new HashSet<ItemViewModel>();
+        var groups = new List<FavoriteGroupViewModel>();
+        foreach (var g in Settings.FavoriteGroups)
+        {
+            var members = starred
+                .Where(i => !placed.Contains(i) && g.Members.Any(m => FavoriteKeys.Same(m, FavoriteKey(i))))
+                .OrderBy(i => i.Name, NaturalStringComparer.Instance).ToList();
+            placed.UnionWith(members);
+            groups.Add(new FavoriteGroupViewModel(g.Name, members, !g.Collapsed, OnFavoriteGroupExpandedChanged));
+        }
+        FavoriteGroups = groups;
+        FavoriteItems = starred.Where(i => !placed.Contains(i)).OrderBy(i => i.Name, NaturalStringComparer.Instance).ToList();
+        OnPropertyChanged(nameof(FavoriteGroups));
+        OnPropertyChanged(nameof(FavoriteItems));
+        OnPropertyChanged(nameof(HasFavorites));
+    }
+
+    // ===================== Rename (F2, right-click, click the name) =====================
+
+    private ItemViewModel? _renameTarget;
+
+    /// <summary>The name in the details panel is an edit box while this is true.</summary>
+    [ObservableProperty]
+    private bool _isRenaming;
+
+    [ObservableProperty]
+    private string _renameText = "";
+
+    /// <summary>Stored items get a new name in LIMBOFILES; files shown from a folder are renamed on disk.</summary>
+    [RelayCommand(CanExecute = nameof(CanRenameSelected))]
+    private void RenameSelected()
+    {
+        if (SelectedItem is not { } item || !CanRename(item)) return;
+        _renameTarget = item;
+        RenameText = item.Name;
+        IsRenaming = true;
+    }
+
+    private bool CanRenameSelected() => SelectedItem is { } item && CanRename(item);
+
+    private bool CanRename(ItemViewModel item) => !IsBusy && (item.IsLinked ? item.Item.SourcePath is not null : item.IsAvailable);
+
+    internal void CancelRename()
+    {
+        IsRenaming = false;
+        _renameTarget = null;
+    }
+
+    internal async Task CommitRenameAsync()
+    {
+        if (!IsRenaming) return;
+        IsRenaming = false;
+        var item = _renameTarget;
+        _renameTarget = null;
+        if (item is null) return;
+        var newName = RenameText.Trim();
+        if (newName == item.Name) return;
+        if (RenameService.ChangesExtension(item.Name, newName, item.IsFolder) && !ConfirmExtensionChange()) return;
+
+        if (item.IsLinked)
+        {
+            if (Contents is { } open && open.Owner == item) CloseContents();
+            var outcome = _vault.Rename.RenameOnDisk(item.Item.SourcePath!, newName);
+            if (!outcome.Renamed)
+            {
+                ShowRenameProblem(outcome.Message);
+                return;
+            }
+            if (item.IsFavorite) // the star follows the file to its new name
+            {
+                var oldPath = item.Item.SourcePath!;
+                UpdateSettings(s => s with
+                {
+                    FavoritePaths = [.. s.FavoritePaths.Where(p => !SamePath(p, oldPath)), outcome.NewPath!],
+                    FavoriteGroups = FavoriteKeys.Replace(s.FavoriteGroups, FavoriteKeys.ForPath(oldPath), FavoriteKeys.ForPath(outcome.NewPath!)),
+                });
+            }
+            var keepSelection = SelectedItem is not null && SelectedItem != item; // the user already clicked something else
+            await RefreshLinkedItemsAsync();
+            if (!keepSelection && Items.FirstOrDefault(i => i.IsLinked && SamePath(i.Item.SourcePath, outcome.NewPath)) is { } renamed) SelectedItem = renamed;
+            StatusMessage = $"Renamed to “{newName}” in {Path.GetFileName(Path.GetDirectoryName(outcome.NewPath))}";
+            return;
+        }
+
+        var result = await _vault.Rename.RenameStoredAsync(item.Id, newName);
+        if (!result.Renamed)
+        {
+            ShowRenameProblem(result.Message);
+            return;
+        }
+        if (result.Item is { } fresh) item.Item = fresh;
+        RefreshView();
+        RefreshDerived();
+        StatusMessage = $"Renamed to “{newName}”";
+    }
+
+    internal bool ConfirmExtensionChange() => _dialogs.Confirm("Change the extension?",
+        "If you change the extension (the part after the dot), the file might not open any more in the apps that used it.\n\nChange it anyway?");
+
+    internal void ShowRenameProblem(string? message) => _dialogs.ShowWarning("Couldn't rename", message ?? "Something went wrong.");
+
     // ===================== Quick menu (Q) =====================
 
     private const int QuickRecentCount = 12;
@@ -2819,6 +3374,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         foreach (var category in Categories)
             category.Count = Items.Count(category.Matches);
+        RefreshFavorites();
 
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyTitle));

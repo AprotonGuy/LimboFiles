@@ -41,7 +41,11 @@ public sealed class RecoveryService
 
         // 1. Operations that were running when LIMBOFILES stopped.
         foreach (var operation in _journal.GetRunning())
+        {
+            if (operation.Kind == OperationKind.Replace && operation.ItemId is { } replacedId)
+                Try(() => FinishReplace(replacedId));
             _journal.Fail(operation.Id, "Interrupted (LIMBOFILES was closed or crashed).");
+        }
 
         // 2. Interrupted imports: the copy never became Ready, and originals are only removed
         //    after Ready — so discarding the partial copy never loses the user's file.
@@ -62,6 +66,7 @@ public sealed class RecoveryService
             {
                 SafeDelete.DeleteDirectoryTree(_paths.ItemDir(item.Id), _paths.VaultDir);
                 SafeDelete.DeleteFile(_paths.ThumbFile(item.Id), _paths.ThumbsDir);
+                Models3D.ModelThumbnailKeys.DeleteAllFor(_paths, item.Id);
                 _items.Delete(item.Id);
                 report.CompletedDeletes++;
             }
@@ -127,6 +132,11 @@ public sealed class RecoveryService
 
             var exists = item.Kind == ItemKind.Folder ? Directory.Exists(path) : File.Exists(path);
             if (path.Length > 0 && exists) continue;
+            if (TryFinishRename(item))
+            {
+                report.Messages.Add($"A rename of \"{item.OriginalName}\" was interrupted; LIMBOFILES finished it.");
+                continue;
+            }
             _items.SetState(item.Id, ItemState.Error);
             report.MissingFiles++;
             report.Messages.Add($"The stored file for \"{item.OriginalName}\" is missing from the vault. You can delete this entry.");
@@ -148,6 +158,41 @@ public sealed class RecoveryService
         return report;
     }
 
+    /// <summary>
+    /// A rename renames the stored copy first and then the database. If LIMBOFILES stopped in between, the item's
+    /// "original" folder holds exactly one file or folder under another name: take that name (or undo a half-done
+    /// capitals-only folder rename).
+    /// </summary>
+    private bool TryFinishRename(VaultItem item)
+    {
+        try
+        {
+            var dir = _paths.OriginalDir(item.Id);
+            if (!Directory.Exists(dir)) return false;
+            var isFolder = item.Kind == ItemKind.Folder;
+            var found = isFolder ? Directory.GetDirectories(dir) : Directory.GetFiles(dir);
+            if (found.Length != 1 || Directory.GetFileSystemEntries(dir).Length != 1) return false;
+
+            var name = Path.GetFileName(found[0]);
+            if (isFolder && name.EndsWith(".limborename", StringComparison.OrdinalIgnoreCase))
+            {
+                Directory.Move(found[0], _paths.OriginalFile(item.Id, item.OriginalName));
+                _log.Info($"Undid an interrupted rename of {item.Id}.");
+                return true;
+            }
+            if (Util.FileNames.Problem(name) is not null) return false;
+            var extension = isFolder ? "" : FileCategorizer.NormalizeExtension(name);
+            _items.Rename(item.Id, name, extension, isFolder ? item.Category : FileCategorizer.Categorize(extension));
+            _log.Info($"Finished an interrupted rename of {item.Id}: '{item.OriginalName}' → '{name}'.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not finish an interrupted rename of {item.Id}: {ex.Message}");
+            return false;
+        }
+    }
+
     private void Try(Action action)
     {
         try
@@ -158,6 +203,20 @@ public sealed class RecoveryService
         {
             _log.Warn($"Recovery step failed: {ex.Message}");
         }
+    }
+
+    /// <summary>A replace that stopped after the swap: the stored copy is whole (File.Replace is atomic), so only its size and picture need updating.</summary>
+    private void FinishReplace(string id)
+    {
+        if (_items.Get(id) is not { IsLinked: false, Kind: ItemKind.File } item) return;
+        var original = _paths.OriginalFile(item.Id, item.OriginalName);
+        if (!File.Exists(original)) return;
+        File.SetAttributes(original, File.GetAttributes(original) | FileAttributes.ReadOnly);
+        var size = new FileInfo(original).Length;
+        if (size == item.SizeBytes) return;
+        _items.MarkReady(id, size, null);
+        _items.SetThumbState(id, ThumbState.None);
+        SafeDelete.DeleteFile(_paths.ThumbFile(id), _paths.ThumbsDir);
     }
 
     private static IEnumerable<string> SafeEnumerateFiles(string directory) =>

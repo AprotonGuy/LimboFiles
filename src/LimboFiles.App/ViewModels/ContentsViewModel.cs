@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using LimboFiles.App.Services;
 using LimboFiles.Core;
 using LimboFiles.Core.Archives;
+using LimboFiles.Core.Linked;
 using LimboFiles.Core.Model;
 using LimboFiles.Core.Util;
 
@@ -127,6 +128,8 @@ public sealed partial class ContentsViewModel : ObservableObject
             var files = _all.Where(e => !e.IsDirectory).ToList();
             var text = $"{files.Count(f => !f.IsBlocked):N0} files · {_all.Count(e => e.IsDirectory):N0} folders · " +
                        SizeFormatter.Format(files.Where(f => !f.IsBlocked).Sum(f => f.SizeBytes));
+            if (IsLinked && _all.Count >= Core.Linked.LinkedFolder.MaxEntries)
+                text += $" · very big: only the first {Core.Linked.LinkedFolder.MaxEntries:N0} are listed (deep folders may be incomplete; add one under FOLDERS to see all of it)";
             if (IsArchive)
             {
                 var extracted = files.Count(f => f.IsExtracted);
@@ -188,8 +191,61 @@ public sealed partial class ContentsViewModel : ObservableObject
 
     partial void OnFilterChanged(string value) => Show();
 
+    partial void OnSelectedEntryChanging(EntryViewModel? value)
+    {
+        if (IsRenamingEntry && value != _renameTarget) _ = CommitEntryRenameAsync(); // clicking elsewhere keeps the new name
+        if (SelectedEntry is { } old) old.PropertyChanged -= OnSelectedEntryPropertyChanged;
+    }
+
+    /// <summary>A 3D file's picture arrives (or changes) while it is selected: show it large in the details panel.</summary>
+    private void OnSelectedEntryPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(EntryViewModel.Thumbnail) && sender is EntryViewModel { IsModel: true } entry && entry == SelectedEntry && entry.HasThumbnail)
+            EntryPreview = entry.Thumbnail;
+    }
+
+    /// <summary>The stored picture of a 3D file inside this zip/folder: changes when the file itself changes.</summary>
+    private string? ThumbnailKeyOf(ItemEntry entry) =>
+        !entry.IsDirectory && LimboFiles.Core.Vault.VaultPaths.IsValidId(Owner.Id) && LimboFiles.Core.Models3D.ModelFormats.IsModel(FileCategorizer.NormalizeExtension(entry.Name))
+            ? LimboFiles.Core.Models3D.ModelThumbnailKeys.ForEntry(Owner.Id, entry)
+            : null;
+
+    /// <summary>Shows a new or reset 3D picture on the matching tile.</summary>
+    internal void RefreshThumbnail(string key)
+    {
+        foreach (var entry in Entries)
+            if (entry.ThumbnailKey == key) entry.RefreshThumbnail();
+    }
+
+    /// <summary>Lets Blender (in the background, no window) make a picture of the selected .blend file.</summary>
+    [RelayCommand]
+    private async Task MakeEntryPreview()
+    {
+        if (SelectedEntry is not { CanMakePreview: true } entry) return;
+        await _main.MakeBlenderPreviewAsync(ModelRequest(entry), entry.RefreshThumbnail);
+    }
+
+    private ModelThumbnailRequest ModelRequest(EntryViewModel entry)
+    {
+        var item = Owner.Item;
+        var all = _all;
+        var itemEntry = entry.Entry;
+        return new ModelThumbnailRequest(entry.ThumbnailKey!, entry.Name, entry.Extension, itemEntry.SizeBytes,
+            () => ModelSource(item, all, itemEntry),
+            () => _vault.Archives.GetEntryFilePath(item, itemEntry),
+            () => _vault.Archives.ReadEntryBytes(item, itemEntry));
+    }
+
+    /// <summary>A model inside a folder or archive, with its textures served from the same place.</summary>
+    private LimboFiles.Core.Models3D.IModelFileSource ModelSource(VaultItem item, List<ItemEntry> all, ItemEntry entry) =>
+        item.Kind is ItemKind.Folder or ItemKind.Linked
+            ? new LimboFiles.Core.Models3D.FolderModelSource(
+                item.Kind == ItemKind.Linked ? item.SourcePath! : _vault.Paths.OriginalFile(item.Id, item.OriginalName), entry.Path)
+            : new LimboFiles.Core.Models3D.ArchiveModelSource(item, all, entry, _vault.Archives);
+
     partial void OnSelectedEntryChanged(EntryViewModel? value)
     {
+        if (value is not null) value.PropertyChanged += OnSelectedEntryPropertyChanged;
         _ = LoadEntryPreviewAsync(value);
         _main.RefreshOpenTarget();
         DeleteSelectedCommand.NotifyCanExecuteChanged();
@@ -203,6 +259,7 @@ public sealed partial class ContentsViewModel : ObservableObject
         SaveSelectedCommand.NotifyCanExecuteChanged();
         DeleteSelectedCommand.NotifyCanExecuteChanged();
         CopyIntoLimboFilesCommand.NotifyCanExecuteChanged();
+        CompareEntriesCommand.NotifyCanExecuteChanged();
     }
 
     private void Show()
@@ -222,7 +279,11 @@ public sealed partial class ContentsViewModel : ObservableObject
         foreach (var entry in visible.OrderByDescending(e => e.IsDirectory).ThenBy(e => e.IsBlocked).ThenBy(e => e.Name, NaturalStringComparer.Instance))
         {
             var stats = entry.IsDirectory && _folderStats.TryGetValue(entry.Path, out var s) ? s : (0, 0);
-            Entries.Add(new EntryViewModel(entry, stats.Item1, stats.Item2, IsArchive, _vault.Archives.Limits.MaxPreviewBytes, LoadThumbnailAsync));
+            Entries.Add(new EntryViewModel(entry, stats.Item1, stats.Item2, IsArchive, _vault.Archives.Limits.MaxPreviewBytes, LoadThumbnailAsync)
+            {
+                ThumbnailKey = ThumbnailKeyOf(entry),
+                Models = _main.ModelThumbnails,
+            });
         }
         SelectedEntry = null;
         SetSelection([]);
@@ -301,6 +362,15 @@ public sealed partial class ContentsViewModel : ObservableObject
         CurrentFolder = path ?? "";
     }
 
+    /// <summary>Goes to a folder, or to a file's folder with that file selected (from the list in the details panel).</summary>
+    internal void Reveal(string path, bool isFolder)
+    {
+        var target = path.TrimEnd('/');
+        Navigate(isFolder ? target : ParentOf(target));
+        if (!isFolder)
+            SelectedEntry = Entries.FirstOrDefault(e => string.Equals(e.Path.TrimEnd('/'), target, StringComparison.OrdinalIgnoreCase));
+    }
+
     [RelayCommand]
     private void Close() => _main.CloseContents();
 
@@ -317,11 +387,8 @@ public sealed partial class ContentsViewModel : ObservableObject
             var modelEntries = Entries.Where(e => e.CanPreview && e.IsModel).ToList();
             var all = _all;
             var models = modelEntries.Select(e => new ModelItem(e.Name, e.Extension, e.Entry.SizeBytes,
-                () => item.Kind is ItemKind.Folder or ItemKind.Linked
-                    ? new LimboFiles.Core.Models3D.FolderModelSource(
-                        item.Kind == ItemKind.Linked ? item.SourcePath! : _vault.Paths.OriginalFile(item.Id, item.OriginalName), e.Path)
-                    : new LimboFiles.Core.Models3D.ArchiveModelSource(item, all, e.Entry, _vault.Archives),
-                () => _ = _main.OpenWithAsync(item, e.Path, useDefault: true))).ToList();
+                () => ModelSource(item, all, e.Entry),
+                () => _ = _main.OpenWithAsync(item, e.Path, useDefault: true), e.ThumbnailKey)).ToList();
             _main.ShowModelViewer(models, modelEntries.IndexOf(selected));
             return;
         }
@@ -330,9 +397,55 @@ public sealed partial class ContentsViewModel : ObservableObject
         var sources = visible.Select(e => new ViewerSource(e.Name, $"{e.SizeText} · in {Owner.Name}", e.Extension,
             () => _vault.Archives.GetEntryFilePath(item, e.Entry),
             () => _vault.Archives.ReadEntryBytes(item, e.Entry),
-            () => _ = _main.OpenWithAsync(item, e.Path, useDefault: true))).ToList();
+            () => _ = _main.OpenWithAsync(item, e.Path, useDefault: true),
+            // Photo editing: a file in a folder on the PC is saved next to itself; inside a zip/stored folder the copy goes into LIMBOFILES.
+            new PhotoOrigin(null, item.Kind == ItemKind.Linked && item.SourcePath is { } root ? LinkedFolder.FullPath(root, e.Path) : null))).ToList();
         _main.ShowViewer(sources, visible.IndexOf(selected));
     }
+
+    /// <summary>
+    /// Two selected files in this folder or archive side by side: pictures/PDFs, text/code, or 3D models with one
+    /// shared camera (their textures come from the same folder or archive). Nothing is extracted into the vault.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCompareEntries))]
+    private async Task CompareEntriesAsync()
+    {
+        if (!CanCompareEntries()) return;
+        var (left, right) = (SelectedEntries[0], SelectedEntries[1]);
+        var item = Owner.Item;
+        if (AreModels(left, right))
+        {
+            var all = _all;
+            ModelItem Model(EntryViewModel e) => new(e.Name, e.Extension, e.Entry.SizeBytes,
+                () => ModelSource(item, all, e.Entry),
+                () => _ = _main.OpenWithAsync(item, e.Path, useDefault: true));
+            _main.ShowModelCompare(Model(left), Model(right));
+            return;
+        }
+
+        _main.StatusMessage = "Preparing the comparison…";
+        Task<CompareSource?> Source(EntryViewModel e) => CompareFiles.CreateAsync(e.Name,
+            () => _vault.Archives.GetEntryFilePath(item, e.Entry),
+            () => _vault.Archives.ReadEntryBytes(item, e.Entry));
+        var a = await Source(left);
+        var b = await Source(right);
+        if (a is null || b is null)
+        {
+            CompareFiles.Remove(a?.TempFolder);
+            CompareFiles.Remove(b?.TempFolder);
+            _main.StatusMessage = $"“{(a is null ? left.Name : right.Name)}” couldn't be read for comparing (too large or unreadable).";
+            return;
+        }
+        _main.StatusMessage = "";
+        _main.ShowCompare(a, b);
+    }
+
+    private bool CanCompareEntries() => SelectedEntries.Count == 2 && SelectedEntries.All(e => e.CanPreview)
+        && (CompareWindow.CanCompare(SelectedEntries[0].Extension, SelectedEntries[1].Extension)
+            || AreModels(SelectedEntries[0], SelectedEntries[1]));
+
+    private static bool AreModels(EntryViewModel a, EntryViewModel b) =>
+        ModelCompareWindow.CanCompare(a.Extension) && ModelCompareWindow.CanCompare(b.Extension);
 
     private readonly SemaphoreSlim _thumbnailGate = new(2);
 
@@ -343,6 +456,8 @@ public sealed partial class ContentsViewModel : ObservableObject
     private async Task<ImageSource?> LoadThumbnailAsync(EntryViewModel entry)
     {
         var item = Owner.Item;
+        if (entry.IsModel)
+            return entry.ThumbnailKey is null ? null : await _main.ModelThumbnails.GetAsync(ModelRequest(entry));
         var path = _vault.Archives.GetEntryFilePath(item, entry.Entry);
         var fromZip = path is null && item.Extension == "zip" && entry.Entry.SizeBytes <= 16L * 1024 * 1024
                       && ViewerFormats.KindOf(entry.Extension) is not ViewerKind.Pdf;
@@ -443,6 +558,66 @@ public sealed partial class ContentsViewModel : ObservableObject
 
     private bool CanActOnLinked() => IsLinked && ErrorText is null && ActionEntries.Count > 0;
 
+    // ===================== Rename (only in folders shown from the PC) =====================
+
+    private EntryViewModel? _renameTarget;
+
+    [ObservableProperty]
+    private bool _isRenamingEntry;
+
+    [ObservableProperty]
+    private string _entryRenameText = "";
+
+    /// <summary>Tooltip on the entry name in the details panel.</summary>
+    public string RenameEntryHint => IsLinked ? "Click to rename (F2) — renames the real file on your PC"
+        : IsArchive ? "Files inside a zip can't be renamed"
+        : "Files inside a stored folder can't be renamed — rename the folder itself in the library";
+
+    [RelayCommand]
+    private void RenameEntry()
+    {
+        if (!CanRenameEntry())
+        {
+            if (SelectedEntry is not null) _main.StatusMessage = RenameEntryHint;
+            return;
+        }
+        _renameTarget = SelectedEntry;
+        EntryRenameText = SelectedEntry!.Name;
+        IsRenamingEntry = true;
+    }
+
+    public bool CanRenameEntry() => IsLinked && ErrorText is null && SelectedEntry is { IsBlocked: false };
+
+    internal void CancelEntryRename()
+    {
+        IsRenamingEntry = false;
+        _renameTarget = null;
+    }
+
+    internal async Task CommitEntryRenameAsync()
+    {
+        if (!IsRenamingEntry) return;
+        IsRenamingEntry = false;
+        var entry = _renameTarget;
+        _renameTarget = null;
+        if (entry is null || LinkedPath is not { } root) return;
+        var newName = EntryRenameText.Trim();
+        if (newName == entry.Name) return;
+        if (LimboFiles.Core.Services.RenameService.ChangesExtension(entry.Name, newName, entry.IsDirectory) && !_main.ConfirmExtensionChange()) return;
+
+        var outcome = _vault.Rename.RenameOnDisk(LimboFiles.Core.Linked.LinkedFolder.FullPath(root, entry.Path), newName);
+        if (!outcome.Renamed)
+        {
+            _main.ShowRenameProblem(outcome.Message);
+            return;
+        }
+        var slash = entry.Path.LastIndexOf('/');
+        var newPath = (slash >= 0 ? entry.Path[..(slash + 1)] : "") + newName;
+        await RefreshAsync();
+        SelectedEntry = Entries.FirstOrDefault(e => string.Equals(e.Path, newPath, StringComparison.OrdinalIgnoreCase)) ?? SelectedEntry;
+        _main.StatusMessage = $"Renamed to “{newName}”";
+    }
+
     [RelayCommand(CanExecute = nameof(HasExtracted))]
     private Task ClearExtracted() => _main.ClearExtractedAsync(this);
 
@@ -453,6 +628,11 @@ public sealed partial class ContentsViewModel : ObservableObject
         var version = ++_previewVersion;
         EntryPreview = null;
         EntryCode = null;
+        if (entry is { IsModel: true })
+        {
+            EntryPreview = entry.Thumbnail; // the rendered picture; arrives later through OnSelectedEntryPropertyChanged
+            return;
+        }
         if (entry is not { CanPreview: true }) return;
         var item = Owner.Item;
         if (entry.IsCodePreview)
